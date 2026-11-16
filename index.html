@@ -208,6 +208,13 @@
         [data-theme="light"] [style*="#22C55E"] { color: #15803D !important; }
         [data-theme="light"] [style*="#F59E0B"] { color: #B45309 !important; }
         [data-theme="light"] [style*="#EF4444"] { color: #B91C1C !important; }
+        [data-theme="light"] [style*="#A78BFA"] { color: #6D28D9 !important; }
+        .trade-pill {
+            flex: 1; padding: 10px 4px; border-radius: 10px; background: var(--elevated);
+            border: 1.5px solid var(--border); color: var(--fg); font-size: 12px; font-weight: 700;
+        }
+        .trade-pill.on { border-color: var(--accent); background: var(--accent-dim); color: var(--accent); }
+        textarea { width: 100%; padding: 12px 14px; border-radius: 10px; background: var(--elevated); border: 1.5px solid var(--border); color: var(--fg); font-size: 15px; font-family: inherit; resize: vertical; }
         .task-text { white-space: pre-line; word-break: break-word; }
         .merge-btn {
             margin-top: 10px; width: 100%; padding: 8px 10px; border-radius: 8px;
@@ -274,6 +281,7 @@
 <nav id="tabs" class="px-5 pt-1 pb-1 flex gap-2">
     <button class="tab-btn on" data-tab="logs"><i class="fa-solid fa-clipboard-list"></i> Logs</button>
     <button class="tab-btn" data-tab="makeready"><i class="fa-solid fa-broom"></i> Make Ready</button>
+    <button class="tab-btn" data-tab="bookings"><i class="fa-solid fa-screwdriver-wrench"></i> Bookings</button>
     <button class="tab-btn" data-tab="items"><i class="fa-solid fa-cart-shopping"></i> Items Needed</button>
     <button class="tab-btn" data-tab="calendar"><i class="fa-solid fa-calendar-days"></i> Calendar</button>
 </nav>
@@ -325,6 +333,18 @@
     <div id="items-empty" class="hidden text-center py-14" style="color: var(--muted);">
         <div class="text-4xl mb-3"><i class="fa-solid fa-cart-shopping"></i></div>
         <p class="text-sm font-semibold">Nothing needed</p>
+    </div>
+</section>
+
+<!-- Bookings -->
+<section id="book-view" class="hidden px-5 py-3 pb-28">
+    <div id="book-filters" class="flex gap-2 mb-3 overflow-x-auto" style="scrollbar-width: none;"></div>
+    <div id="book-count" class="text-xs font-mono mb-2" style="color: var(--muted);"></div>
+    <div id="book-list" class="flex flex-col gap-3"></div>
+    <div id="book-empty" class="hidden text-center py-14" style="color: var(--muted);">
+        <div class="text-4xl mb-3"><i class="fa-solid fa-screwdriver-wrench"></i></div>
+        <p class="text-sm font-semibold">No bookings</p>
+        <p class="text-xs mt-1">Tap + to book HVAC, plumbing or electrical</p>
     </div>
 </section>
 
@@ -450,6 +470,52 @@
     </div>
 </div>
 
+<!-- Booking Modal -->
+<div id="book-modal" class="hidden fixed inset-0 z-[70] modal-bg flex items-end justify-center safe-bottom">
+    <div class="w-full max-w-md rounded-t-2xl p-5 max-h-[92dvh] overflow-y-auto" style="background: var(--card); border-top: 1px solid var(--border);">
+        <h3 id="bk-title" class="text-lg font-bold mb-3">New Booking</h3>
+        <input type="hidden" id="bk-id">
+        <div class="flex flex-col gap-3">
+            <div>
+                <label class="text-xs font-semibold mb-1.5 block" style="color: var(--muted);">APARTMENT</label>
+                <input id="bk-apt" type="text" placeholder="e.g. 12C">
+            </div>
+            <div>
+                <label class="text-xs font-semibold mb-1.5 block" style="color: var(--muted);">TRADE</label>
+                <div class="flex gap-2" id="bk-trades">
+                    <button type="button" class="trade-pill" data-t="hvac"><i class="fa-solid fa-snowflake"></i> HVAC</button>
+                    <button type="button" class="trade-pill" data-t="plumbing"><i class="fa-solid fa-wrench"></i> Plumbing</button>
+                    <button type="button" class="trade-pill" data-t="electrical"><i class="fa-solid fa-bolt"></i> Electrical</button>
+                </div>
+            </div>
+            <div>
+                <label class="text-xs font-semibold mb-1.5 block" style="color: var(--muted);">ISSUE</label>
+                <textarea id="bk-issue" rows="3" placeholder="Describe the issue"></textarea>
+            </div>
+            <div>
+                <label class="text-xs font-semibold mb-1.5 block" style="color: var(--muted);">BOOKED WITH</label>
+                <input id="bk-who" type="text" placeholder="Who was booked (name / company)">
+            </div>
+            <div>
+                <label class="text-xs font-semibold mb-1.5 block" style="color: var(--muted);">SCHEDULED DATE / TIME (optional)</label>
+                <input id="bk-when" type="datetime-local">
+            </div>
+            <div>
+                <label class="text-xs font-semibold mb-1.5 block" style="color: var(--muted);">STATUS</label>
+                <select id="bk-status">
+                    <option value="needs">Needs booking</option>
+                    <option value="booked">Booked</option>
+                    <option value="done">Done</option>
+                </select>
+            </div>
+        </div>
+        <div class="flex gap-3 mt-4">
+            <button type="button" id="bk-cancel" class="flex-1 py-3 rounded-xl font-semibold text-sm" style="background: var(--elevated); color: var(--fg);">Cancel</button>
+            <button type="button" id="bk-save" class="flex-1 py-3 rounded-xl font-semibold text-sm" style="background: var(--accent); color: #0C0C0C;">Save</button>
+        </div>
+    </div>
+</div>
+
 <!-- Vendor Modal -->
 <div id="vendor-modal" class="hidden fixed inset-0 z-[80] modal-bg flex items-end justify-center safe-bottom">
     <div class="w-full max-w-md rounded-t-2xl p-5 max-h-[85dvh] overflow-y-auto" style="background: var(--card); border-top: 1px solid var(--border);">
@@ -494,8 +560,9 @@
 <script>
 /* ===== IndexedDB Setup ===== */
 const DB_NAME = 'MaintainLogDB';
-const DB_VER = 2;
+const DB_VER = 3;
 const ITEMS = 'items';
+const BOOKINGS = 'bookings';
 const STORE = 'logs';
 let db = null;
 
@@ -512,6 +579,9 @@ function openDB() {
             }
             if (!d.objectStoreNames.contains(ITEMS)) {
                 d.createObjectStore(ITEMS, { keyPath: 'id' });
+            }
+            if (!d.objectStoreNames.contains(BOOKINGS)) {
+                d.createObjectStore(BOOKINGS, { keyPath: 'id' });
             }
         };
         req.onsuccess = (e) => { db = e.target.result; db.onversionchange = () => db.close(); resolve(db); };
@@ -574,6 +644,7 @@ let currentFilter = 'all';
 let searchQuery = '';
 let pendingImages = []; // images being added in current form
 let items = [];
+let bookings = [];
 let currentTab = 'logs';
 let deleteTargetId = null;
 let deleteAllMode = false; // NEW: tracks bulk delete
@@ -1039,7 +1110,7 @@ function closeSheet() {
     setTimeout(() => { $overlay.classList.add('hidden'); }, 350);
 }
 
-$fab.addEventListener('click', openAddSheet);
+$fab.addEventListener('click', () => { if (currentTab === 'bookings') openBookSheet(); else openAddSheet(); });
 document.getElementById('sheet-close').addEventListener('click', closeSheet);
 $overlay.addEventListener('click', (e) => { if (e.target === $overlay) closeSheet(); });
 
@@ -1306,11 +1377,12 @@ function setTab(t) {
     currentTab = t;
     currentFilter = 'all';
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
-    document.getElementById('logs-view').classList.toggle('hidden', t === 'items' || t === 'calendar');
+    document.getElementById('logs-view').classList.toggle('hidden', t === 'items' || t === 'calendar' || t === 'bookings');
     document.getElementById('items-view').classList.toggle('hidden', t !== 'items');
     document.getElementById('cal-view').classList.toggle('hidden', t !== 'calendar');
+    document.getElementById('book-view').classList.toggle('hidden', t !== 'bookings');
     $fab.classList.toggle('hidden', t === 'items' || t === 'calendar');
-    if (t === 'items') { renderItems(); } else if (t === 'calendar') { renderCalendar(); } else { renderFilters(); renderList(); }
+    if (t === 'items') { renderItems(); } else if (t === 'calendar') { renderCalendar(); } else if (t === 'bookings') { bookFilter = 'all'; renderBookings(); } else { renderFilters(); renderList(); }
     vibrate(5);
 }
 document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
@@ -1427,7 +1499,7 @@ document.addEventListener('visibilitychange', () => {
 /* ===== Backup / Restore ===== */
 async function exportBackup(silent) {
     try {
-        const data = JSON.stringify({ app: 'MaintainLog', exportedAt: new Date().toISOString(), logs: await dbGetAll(), items: await sAll(ITEMS) });
+        const data = JSON.stringify({ app: 'MaintainLog', exportedAt: new Date().toISOString(), logs: await dbGetAll(), items: await sAll(ITEMS), bookings: await sAll(BOOKINGS) });
         const a = document.createElement('a');
         a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
         a.download = 'maintainlog-backup.json';
@@ -1449,12 +1521,118 @@ document.getElementById('rs-file').addEventListener('change', async (e) => {
         if (!Array.isArray(d.logs)) throw new Error('bad file');
         for (const l of d.logs) { if (l && l.id) await dbPut(l); }
         for (const it of (d.items || [])) { if (it && it.id) await sPut(ITEMS, it); }
+        for (const b of (d.bookings || [])) { if (b && b.id) await sPut(BOOKINGS, b); }
         await migrateItems();
-        await loadLogs(); await loadItems();
-        if (currentTab === 'items') renderItems(); else { renderFilters(); renderList(); }
+        await loadLogs(); await loadItems(); await loadBookings();
+        if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else { renderFilters(); renderList(); }
         toast(`Restored ${d.logs.length} logs`, 'success');
         checkDue();
     } catch (err) { toast('Restore failed: invalid file', 'error'); }
+});
+
+/* ===== Bookings (HVAC / Plumbing / Electrical) ===== */
+let bookFilter = 'all';
+const TRADES = { hvac: { label: 'HVAC', icon: 'fa-snowflake', color: '#38BDF8' }, plumbing: { label: 'Plumbing', icon: 'fa-wrench', color: '#22C55E' }, electrical: { label: 'Electrical', icon: 'fa-bolt', color: '#F59E0B' } };
+const BSTATUS = { needs: ['Needs booking', '#FB923C'], booked: ['Booked', '#22C55E'], done: ['Done', '#94A3B8'] };
+function tradeInfo(t) { return TRADES[t] || { label: 'Other', icon: 'fa-screwdriver-wrench', color: '#A78BFA' }; }
+function bookAdapter(b) { return { id: b.id, apartment: b.apt, task: b.issue + (b.bookedWith ? '\nBooked: ' + b.bookedWith : ''), status: b.status === 'done' ? 'completed' : 'active', type: 'booking', trade: b.trade, dueAt: b.schedAt }; }
+async function loadBookings() { try { bookings = await sAll(BOOKINGS); } catch (e) { bookings = []; } }
+
+function renderBookings() {
+    const f = document.getElementById('book-filters');
+    const counts = { all: bookings.length };
+    Object.keys(TRADES).forEach(k => { counts[k] = bookings.filter(b => b.trade === k).length; });
+    f.innerHTML = [['all', 'All']].concat(Object.keys(TRADES).map(k => [k, TRADES[k].label])).map(([k, n]) =>
+        `<button type="button" class="tab-btn ${bookFilter === k ? 'on' : ''}" data-f="${k}" style="flex: 0 0 auto;">${n} (${counts[k]})</button>`).join('');
+    const list = bookings.filter(b => bookFilter === 'all' || b.trade === bookFilter).sort((a, b) =>
+        ((a.status === 'done') - (b.status === 'done')) ||
+        ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) ||
+        ((a.schedAt || '9999') < (b.schedAt || '9999') ? -1 : (a.schedAt || '9999') > (b.schedAt || '9999') ? 1 : 0) ||
+        (new Date(b.createdAt) - new Date(a.createdAt)));
+    const open = list.filter(b => b.status !== 'done').length;
+    document.getElementById('book-count').textContent = `${open} open · ${list.length} total`;
+    document.getElementById('book-empty').classList.toggle('hidden', list.length > 0);
+    document.getElementById('book-list').innerHTML = list.map(b => {
+        const t = tradeInfo(b.trade), st = BSTATUS[b.status] || BSTATUS.needs;
+        const when = b.schedAt ? new Date(b.schedAt).toLocaleString('en', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+        return `<div class="log-card rounded-xl p-4" data-id="${b.id}" style="background: var(--card); --status-color: ${t.color};${b.pinned ? ' box-shadow: 0 0 0 1px rgba(245,158,11,0.45);' : ''}${b.status === 'done' ? ' opacity: 0.6;' : ''}">
+            <div class="flex items-center justify-between mb-2">
+                <div class="flex items-center gap-2">
+                    <span class="font-mono text-lg font-bold">${esc(b.apt)}</span>
+                    <span class="text-xs font-bold px-2 py-0.5 rounded-md" style="background: var(--elevated); color: ${t.color};"><i class="fa-solid ${t.icon}"></i> ${t.label}</span>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <button class="bk-pin w-7 h-7 rounded-md flex items-center justify-center text-xs" style="background: ${b.pinned ? 'var(--accent-dim)' : 'var(--elevated)'}; color: ${b.pinned ? 'var(--accent)' : 'var(--muted)'};"><i class="fa-solid fa-thumbtack"></i></button>
+                    <button class="bk-edit w-7 h-7 rounded-md flex items-center justify-center text-xs" style="background: var(--elevated); color: var(--muted);"><i class="fa-solid fa-pen"></i></button>
+                    <button class="bk-del w-7 h-7 rounded-md flex items-center justify-center text-xs" style="background: var(--elevated); color: var(--danger);"><i class="fa-solid fa-trash"></i></button>
+                </div>
+            </div>
+            <p class="task-text text-sm font-medium leading-snug mb-2" style="color: var(--fg);">${esc(b.issue)}</p>
+            <div class="text-xs font-semibold mb-2" style="color: ${b.bookedWith ? 'var(--fg)' : '#FB923C'};"><i class="fa-solid fa-user-check"></i> ${b.bookedWith ? 'Booked: ' + esc(b.bookedWith) : 'Not booked yet'}</div>
+            ${when ? `<div class="text-xs font-mono mb-2" style="color: var(--muted);"><i class="fa-regular fa-calendar"></i> ${when}</div>` : ''}
+            <button type="button" class="bk-cycle text-xs font-bold px-3 py-1.5 rounded-lg" style="background: var(--elevated); color: ${st[1]};">${st[0]} <i class="fa-solid fa-rotate"></i></button>
+        </div>`;
+    }).join('');
+}
+document.getElementById('book-filters').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-f]'); if (!b) return;
+    bookFilter = b.dataset.f; renderBookings(); vibrate(5);
+});
+document.getElementById('book-list').addEventListener('click', async (e) => {
+    const card = e.target.closest('.log-card'); if (!card) return;
+    const b = bookings.find(x => x.id === card.dataset.id); if (!b) return;
+    if (e.target.closest('.bk-pin')) { b.pinned = !b.pinned; await sPut(BOOKINGS, b); renderBookings(); vibrate(10); return; }
+    if (e.target.closest('.bk-edit')) { openBookSheet(b); return; }
+    if (e.target.closest('.bk-del')) {
+        if (confirm('Delete booking for Apt ' + b.apt + '?')) { await sDel(BOOKINGS, b.id); await loadBookings(); renderBookings(); toast('Booking deleted', 'success'); }
+        return;
+    }
+    if (e.target.closest('.bk-cycle')) {
+        b.status = b.status === 'needs' ? 'booked' : b.status === 'booked' ? 'done' : 'needs';
+        b.updatedAt = new Date().toISOString();
+        await sPut(BOOKINGS, b); renderBookings(); vibrate(10);
+    }
+});
+
+let bkTrade = 'hvac';
+function setBkTrade(t) { bkTrade = t; document.querySelectorAll('#bk-trades .trade-pill').forEach(p => p.classList.toggle('on', p.dataset.t === t)); }
+document.getElementById('bk-trades').addEventListener('click', (e) => { const p = e.target.closest('.trade-pill'); if (p) setBkTrade(p.dataset.t); });
+function openBookSheet(b) {
+    document.getElementById('bk-title').textContent = b ? 'Edit Booking' : 'New Booking';
+    document.getElementById('bk-id').value = b ? b.id : '';
+    document.getElementById('bk-apt').value = b ? b.apt : '';
+    document.getElementById('bk-issue').value = b ? b.issue : '';
+    document.getElementById('bk-who').value = b ? (b.bookedWith || '') : '';
+    document.getElementById('bk-status').value = b ? b.status : 'needs';
+    if (b && b.schedAt) { const d = new Date(b.schedAt); document.getElementById('bk-when').value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
+    else document.getElementById('bk-when').value = '';
+    setBkTrade(b ? b.trade : (bookFilter !== 'all' ? bookFilter : 'hvac'));
+    document.getElementById('book-modal').classList.remove('hidden');
+}
+document.getElementById('bk-cancel').addEventListener('click', () => document.getElementById('book-modal').classList.add('hidden'));
+document.getElementById('bk-save').addEventListener('click', async () => {
+    const apt = document.getElementById('bk-apt').value.trim();
+    const issue = document.getElementById('bk-issue').value.trim();
+    if (!apt) { toast('Apartment required', 'error'); return; }
+    if (!issue) { toast('Describe the issue', 'error'); return; }
+    const id = document.getElementById('bk-id').value;
+    const old = id ? bookings.find(x => x.id === id) : null;
+    const wv = document.getElementById('bk-when').value;
+    let schedAt = null;
+    if (wv) { const d = new Date(wv); if (!isNaN(d.getTime())) schedAt = d.toISOString(); }
+    const now = new Date().toISOString();
+    const rec = Object.assign({}, old || {}, {
+        id: old ? old.id : uid(), apt, trade: bkTrade, issue,
+        bookedWith: document.getElementById('bk-who').value.trim(),
+        status: document.getElementById('bk-status').value, schedAt,
+        pinned: old ? !!old.pinned : false,
+        createdAt: old ? old.createdAt : now, updatedAt: now
+    });
+    await sPut(BOOKINGS, rec);
+    await loadBookings();
+    document.getElementById('book-modal').classList.add('hidden');
+    if (currentTab === 'bookings') renderBookings(); else if (currentTab === 'calendar') renderCalendar();
+    toast(old ? 'Booking updated' : 'Booking added', 'success'); vibrate(15);
 });
 
 /* ===== Theme ===== */
@@ -1544,6 +1722,7 @@ function renderCalendar() {
         if (l.dueAt) put(dayKey(l.dueAt), { l, kind: 'due' });
         if (l.moveIn) put(l.moveIn, { l, kind: 'move' });
     });
+    bookings.forEach(b => { if (b.schedAt) put(dayKey(b.schedAt), { l: bookAdapter(b), kind: 'book' }); });
     document.getElementById('cal-title').textContent = calMonth.toLocaleString('en', { month: 'long', year: 'numeric' });
     const y = calMonth.getFullYear(), m = calMonth.getMonth();
     const lead = calMonth.getDay(), days = new Date(y, m + 1, 0).getDate();
@@ -1553,7 +1732,7 @@ function renderCalendar() {
     for (let d = 1; d <= days; d++) {
         const k = y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
         const L = byDay[k] || [];
-        const dots = L.slice(0, 3).map(e => `<span class="cal-dot" style="background: ${e.kind === 'move' ? '#22C55E' : calColor(e.l)};"></span>`).join('') + (L.length > 3 ? '<span style="font-size:9px;line-height:6px;">+</span>' : '');
+        const dots = L.slice(0, 3).map(e => `<span class="cal-dot" style="background: ${e.kind === 'move' ? '#22C55E' : e.kind === 'book' ? '#A78BFA' : calColor(e.l)};"></span>`).join('') + (L.length > 3 ? '<span style="font-size:9px;line-height:6px;">+</span>' : '');
         html += `<button type="button" class="cal-day ${k === todayK ? 'today' : ''} ${k === calSel ? 'sel' : ''}" data-k="${k}"><span>${d}</span><span class="cal-dots">${dots}</span></button>`;
     }
     document.getElementById('cal-grid').innerHTML = html;
@@ -1562,10 +1741,10 @@ function renderCalendar() {
     const label = new Date(sy, sm - 1, sd).toLocaleDateString('en', { weekday: 'short', month: 'short', day: 'numeric' });
     document.getElementById('cal-day-title').textContent = `${label} · ${list.length} item${list.length !== 1 ? 's' : ''}`;
     document.getElementById('cal-day-list').innerHTML = list.length ? list.map(e => { const l = e.l; return `
-        <div class="cal-item" data-id="${l.id}" style="--c: ${e.kind === 'move' ? '#22C55E' : calColor(l)};">
+        <div class="cal-item" data-id="${l.id}" style="--c: ${e.kind === 'move' ? '#22C55E' : e.kind === 'book' ? '#A78BFA' : calColor(l)};">
             <div class="flex items-center gap-2 mb-1">
                 <span class="apt-tag">${esc(l.apartment)}</span>
-                <span class="cal-type">${e.kind === 'move' ? 'Move-in' : (l.type === 'makeready' ? 'Make Ready' : 'Task')}</span>
+                <span class="cal-type">${e.kind === 'move' ? 'Move-in' : e.kind === 'book' ? tradeInfo(l.trade).label : (l.type === 'makeready' ? 'Make Ready' : 'Task')}</span>
                 ${l.urgent ? '<span class="cal-type" style="color: #EF4444;">Urgent</span>' : ''}
                 <span class="status-badge ${l.status}">${l.status}</span>
                 <span class="ml-auto text-xs font-mono" style="color: var(--muted);">${e.kind === 'move' ? 'All day' : fmtTime(l.dueAt)}</span>
@@ -1579,7 +1758,9 @@ document.getElementById('cal-grid').addEventListener('click', (e) => {
 });
 document.getElementById('cal-day-list').addEventListener('click', (e) => {
     const c = e.target.closest('.cal-item'); if (!c) return;
-    const log = logs.find(l => l.id === c.dataset.id); if (log) openEditSheet(log);
+    const log = logs.find(l => l.id === c.dataset.id);
+    if (log) { openEditSheet(log); return; }
+    const bk = bookings.find(b => b.id === c.dataset.id); if (bk) openBookSheet(bk);
 });
 document.getElementById('cal-prev').addEventListener('click', () => { calMonth.setMonth(calMonth.getMonth() - 1); renderCalendar(); });
 document.getElementById('cal-next').addEventListener('click', () => { calMonth.setMonth(calMonth.getMonth() + 1); renderCalendar(); });
@@ -1770,11 +1951,12 @@ async function init() {
     await migrateItems();
     await loadLogs();
     await loadItems();
+    await loadBookings();
     fbInit();
     const t = new URLSearchParams(location.search).get('tab');
-    setTab(['logs', 'makeready', 'items', 'calendar'].includes(t) ? t : 'logs');
+    setTab(['logs', 'makeready', 'bookings', 'items', 'calendar'].includes(t) ? t : 'logs');
     if (logs.length > 0) toast(`${logs.length} log${logs.length > 1 ? 's' : ''} loaded from device storage`, 'info');
-    if (logs.length === 0 && items.length === 0) toast('No data found. Tap restore icon to load backup file', 'info');
+    if (logs.length === 0 && items.length === 0 && bookings.length === 0) toast('No data found. Tap restore icon to load backup file', 'info');
     updateBellIndicator();
     await setupSW();
     checkDue();
@@ -1782,7 +1964,7 @@ async function init() {
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             Promise.all([loadLogs(), loadItems()]).then(() => {
-                if (currentTab === 'items') renderItems(); else { renderFilters(); renderList(); }
+                if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else { renderFilters(); renderList(); }
                 checkDue();
             });
         }
