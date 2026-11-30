@@ -338,7 +338,6 @@
 
 <!-- Bookings -->
 <section id="book-view" class="hidden px-5 py-3 pb-28">
-    <div id="book-filters" class="flex gap-2 mb-3 overflow-x-auto" style="scrollbar-width: none;"></div>
     <div id="book-status-filters" class="flex gap-2 mb-3 overflow-x-auto" style="scrollbar-width: none;"></div>
     <div id="book-count" class="text-xs font-mono mb-2" style="color: var(--muted);"></div>
     <div id="book-list" class="flex flex-col gap-3"></div>
@@ -1384,7 +1383,7 @@ function setTab(t) {
     document.getElementById('cal-view').classList.toggle('hidden', t !== 'calendar');
     document.getElementById('book-view').classList.toggle('hidden', t !== 'bookings');
     $fab.classList.toggle('hidden', t === 'items' || t === 'calendar');
-    if (t === 'items') { renderItems(); } else if (t === 'calendar') { renderCalendar(); } else if (t === 'bookings') { bookFilter = 'all'; bookStatusFilter = 'all'; renderBookings(); } else { renderFilters(); renderList(); }
+    if (t === 'items') { renderItems(); } else if (t === 'calendar') { renderCalendar(); } else if (t === 'bookings') { bookStatusFilter = 'all'; renderBookings(); } else { renderFilters(); renderList(); }
     vibrate(5);
 }
 document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
@@ -1533,7 +1532,6 @@ document.getElementById('rs-file').addEventListener('change', async (e) => {
 });
 
 /* ===== Bookings (HVAC / Plumbing / Electrical) ===== */
-let bookFilter = 'all';
 let bookStatusFilter = 'all';
 const TRADES = { hvac: { label: 'HVAC', icon: 'fa-snowflake', color: '#38BDF8' }, plumbing: { label: 'Plumbing', icon: 'fa-wrench', color: '#22C55E' }, electrical: { label: 'Electrical', icon: 'fa-bolt', color: '#F59E0B' } };
 const BSTATUS = { needs: ['Needs booking', '#FB923C'], booked: ['Booked', '#22C55E'], done: ['Done', '#94A3B8'] };
@@ -1542,17 +1540,12 @@ function bookAdapter(b) { return { id: b.id, apartment: b.apt, task: b.issue + (
 async function loadBookings() { try { bookings = await sAll(BOOKINGS); } catch (e) { bookings = []; } }
 
 function renderBookings() {
-    const f = document.getElementById('book-filters');
-    const counts = { all: bookings.length };
-    Object.keys(TRADES).forEach(k => { counts[k] = bookings.filter(b => b.trade === k).length; });
-    f.innerHTML = [['all', 'All']].concat(Object.keys(TRADES).map(k => [k, TRADES[k].label])).map(([k, n]) =>
-        `<button type="button" class="tab-btn ${bookFilter === k ? 'on' : ''}" data-f="${k}" style="flex: 0 0 auto;">${n} (${counts[k]})</button>`).join('');
     const sf = document.getElementById('book-status-filters');
     const scounts = { all: bookings.length, needs: 0, booked: 0, done: 0 };
     bookings.forEach(b => { if (scounts[b.status] !== undefined) scounts[b.status]++; });
     sf.innerHTML = [['all', 'All'], ['needs', BSTATUS.needs[0]], ['booked', BSTATUS.booked[0]], ['done', BSTATUS.done[0]]].map(([k, n]) =>
         `<button type="button" class="tab-btn ${bookStatusFilter === k ? 'on' : ''}" data-sf="${k}" style="flex: 0 0 auto;">${n} (${scounts[k]})</button>`).join('');
-    const list = bookings.filter(b => (bookFilter === 'all' || b.trade === bookFilter) && (bookStatusFilter === 'all' || b.status === bookStatusFilter)).sort((a, b) =>
+    const list = bookings.filter(b => (bookStatusFilter === 'all' || b.status === bookStatusFilter)).sort((a, b) =>
         ((a.status === 'done') - (b.status === 'done')) ||
         ((b.pinned ? 1 : 0) - (a.pinned ? 1 : 0)) ||
         ((a.schedAt || '9999') < (b.schedAt || '9999') ? -1 : (a.schedAt || '9999') > (b.schedAt || '9999') ? 1 : 0) ||
@@ -1582,10 +1575,6 @@ function renderBookings() {
         </div>`;
     }).join('');
 }
-document.getElementById('book-filters').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-f]'); if (!b) return;
-    bookFilter = b.dataset.f; renderBookings(); vibrate(5);
-});
 document.getElementById('book-status-filters').addEventListener('click', (e) => {
     const b = e.target.closest('[data-sf]'); if (!b) return;
     bookStatusFilter = b.dataset.sf; renderBookings(); vibrate(5);
@@ -1618,7 +1607,7 @@ function openBookSheet(b) {
     document.getElementById('bk-status').value = b ? b.status : 'needs';
     if (b && b.schedAt) { const d = new Date(b.schedAt); document.getElementById('bk-when').value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }
     else document.getElementById('bk-when').value = '';
-    setBkTrade(b ? b.trade : (bookFilter !== 'all' ? bookFilter : 'hvac'));
+    setBkTrade(b ? b.trade : 'hvac');
     document.getElementById('book-modal').classList.remove('hidden');
 }
 document.getElementById('bk-cancel').addEventListener('click', () => document.getElementById('book-modal').classList.add('hidden'));
