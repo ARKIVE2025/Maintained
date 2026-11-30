@@ -557,6 +557,7 @@
 <script src="firebase-config.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script>
 /* ===== IndexedDB Setup ===== */
 const DB_NAME = 'MaintainLogDB';
@@ -604,7 +605,7 @@ function dbPut(log, opts) {
         const tx = db.transaction(STORE, 'readwrite');
         const s = tx.objectStore(STORE);
         const req = s.put(log);
-        req.onsuccess = () => { markDirty(); if (!(opts && opts.remote)) { try { syncJob(log); } catch (e) {} } resolve(req.result); };
+        req.onsuccess = () => { markDirty(); if (!(opts && opts.remote)) { try { syncJob(log); } catch (e) {} try { syncLog(log).catch(() => {}); } catch (e) {} } resolve(req.result); };
         req.onerror = () => reject(req.error);
     });
 }
@@ -614,7 +615,7 @@ function dbDelete(id) {
         const tx = db.transaction(STORE, 'readwrite');
         const s = tx.objectStore(STORE);
         const req = s.delete(id);
-        req.onsuccess = () => { markDirty(); try { dropJob(id); } catch (e) {} resolve(); };
+        req.onsuccess = () => { markDirty(); try { dropJob(id); } catch (e) {} try { dropLog(id); } catch (e) {} resolve(); };
         req.onerror = () => reject(req.error);
     });
 }
@@ -1849,6 +1850,7 @@ function fbInit() {
         try {
             if (!firebase.apps.length) firebase.initializeApp(window.ML_FIREBASE);
                         fdb = firebase.firestore();
+            try { await Promise.race([firebase.auth().signInAnonymously(), new Promise((_, rej) => setTimeout(() => rej(new Error('auth timeout')), 15000))]); } catch (e) { console.warn('anon auth', e); }
             await Promise.race([
                 fdb.collection('vendors').limit(1).get(),
                 new Promise((_, rej) => setTimeout(() => rej({ code: 'database timed out' }), 20000))
@@ -1860,6 +1862,11 @@ function fbInit() {
                 if (firstVendors) { firstVendors = false; logs.forEach(l => syncJob(l)); }
             }, err => { fbError = err.code || err.message; const st = document.getElementById('vm-status'); if (st) { st.style.color = 'var(--danger)'; st.textContent = 'Database error: ' + fbError; } });
             fdb.collection('jobs').onSnapshot(snap => snap.docChanges().forEach(ch => { if (ch.type !== 'removed') applyJob(ch.doc.data()); }), () => {});
+            fdb.collection('logs').onSnapshot(snap => snap.docChanges().forEach(ch => {
+                if (ch.type === 'removed') { const l = logs.find(x => x.id === ch.doc.id); if (l) dbDelete(l.id); return; }
+                applyLog(ch.doc.data());
+            }), (err) => { console.warn('logs sync', err); });
+            logs.forEach(l => { try { syncLog(l).catch(() => {}); } catch (e) {} });
         } catch (e) {
             fbError = e.code || e.message || 'error';
             fdb = null;
@@ -1915,6 +1922,54 @@ async function syncJob(log) {
     const cur2 = logs.find(x => x.id === log.id);
     if (cur2 && cur2 !== log) { Object.assign(cur2, flags); await dbPut(cur2, { remote: true }); }
     scheduleRender();
+}
+/* ===== Logs sync (Firebase) — mirrors the vendor jobs sync above ===== */
+/* Photos stay on the device: image data is too big for a Firestore doc. */
+function logSig(l) {
+    return JSON.stringify([l.apartment, l.task, l.type || 'log', l.requestedBy || '', l.status, l.dueAt || '', !!l.pinned, l.moveIn || '', !!l.urgent, !!l.needsPaint, !!l.needsClean, l.vendor || '', (l.notified || []).join(',')]);
+}
+function syncLogData(l) {
+    return {
+        id: l.id, apartment: l.apartment, task: l.task, type: l.type || 'log',
+        requestedBy: l.requestedBy || null, status: l.status, dueAt: l.dueAt || null,
+        pinned: !!l.pinned, moveIn: l.moveIn || null, urgent: !!l.urgent,
+        needsPaint: !!l.needsPaint, needsClean: !!l.needsClean, vendor: l.vendor || null,
+        checks: l.checks || null, notified: l.notified || [],
+        imageCount: (l.images || []).length,
+        createdAt: l.createdAt, updatedAt: l.updatedAt || new Date().toISOString()
+    };
+}
+async function syncLog(log) {
+    if (!fdb) return;
+    const sig = logSig(log);
+    if (log.logSig === sig && log.logSynced) return;
+    await fdb.collection('logs').doc(log.id).set(syncLogData(log), { merge: true });
+    Object.assign(log, { logSig: sig, logSynced: true });
+    const cur = logs.find(x => x.id === log.id);
+    if (cur && cur !== log) Object.assign(cur, { logSig: sig, logSynced: true });
+    await dbPut(log, { remote: true });
+    const cur2 = logs.find(x => x.id === log.id);
+    if (cur2 && cur2 !== log) { Object.assign(cur2, { logSig: sig, logSynced: true }); await dbPut(cur2, { remote: true }); }
+}
+function dropLog(id) {
+    if (!fdb) return;
+    fdb.collection('logs').doc(id).delete().catch(() => {});
+}
+async function applyLog(d) {
+    const log = logs.find(l => l.id === d.id);
+    if (!log) return;
+    const remoteUpdated = d.updatedAt || '';
+    if (remoteUpdated && log.updatedAt && remoteUpdated <= log.updatedAt) return;
+    let ch = false;
+    if (d.status && log.status !== d.status) { log.status = d.status; ch = true; }
+    if ((d.dueAt || null) !== (log.dueAt || null)) { log.dueAt = d.dueAt || null; ch = true; }
+    if (Array.isArray(d.notified)) { log.notified = d.notified; ch = true; }
+    if (remoteUpdated) log.updatedAt = remoteUpdated;
+    if (!ch) return;
+    log.logSig = logSig(log);
+    await dbPut(log, { remote: true });
+    scheduleRender();
+    checkDue();
 }
 function dropJob(id) {
     if (!fdb) return;
