@@ -605,7 +605,7 @@ function dbPut(log, opts) {
         const tx = db.transaction(STORE, 'readwrite');
         const s = tx.objectStore(STORE);
         const req = s.put(log);
-        req.onsuccess = () => { markDirty(); if (!(opts && opts.remote)) { try { syncJob(log); } catch (e) {} try { syncLog(log).catch(() => {}); } catch (e) {} } resolve(req.result); };
+        req.onsuccess = () => { markDirty(); if (!(opts && opts.remote)) { try { syncJob(log); } catch (e) {} try { syncLog(log).catch(noteSyncError); } catch (e) { noteSyncError(e); } } resolve(req.result); };
         req.onerror = () => reject(req.error);
     });
 }
@@ -1842,15 +1842,41 @@ document.getElementById('vendor-list').addEventListener('click', async (e) => {
 let _rt = null;
 function scheduleRender() { clearTimeout(_rt); _rt = setTimeout(() => { if (currentTab !== 'items') renderList(); }, 150); }
 
-let fbPromise = null, fbError = '';
+let fbPromise = null, fbError = '', fbLogsReady = false, _syncErrAt = 0;
+function noteSyncError(err) {
+    const now = Date.now();
+    if (now - _syncErrAt < 60000) return;
+    _syncErrAt = now;
+    const msg = (err && (err.code || err.message)) || 'sync failed';
+    try { toast('Log sync failed: ' + msg, 'error'); } catch (e) {}
+    console.warn('log sync', err);
+}
+function flushUnsyncedLogs() {
+    if (!fdb || !firebase.auth().currentUser) return;
+    logs.forEach(l => { try { syncLog(l).catch(noteSyncError); } catch (e) { noteSyncError(e); } });
+}
+function attachLogsListener() {
+    if (!fdb || fbLogsReady || !firebase.auth().currentUser) return;
+    fbLogsReady = true;
+    fdb.collection('logs').onSnapshot(snap => snap.docChanges().forEach(ch => {
+        if (ch.type === 'removed') { const l = logs.find(x => x.id === ch.doc.id); if (l) dbDelete(l.id); return; }
+        applyLog(ch.doc.data());
+    }), (err) => { console.warn('logs sync', err); noteSyncError(err); });
+    flushUnsyncedLogs();
+}
 function fbInit() {
     if (fbPromise) return fbPromise;
     if (fdb || fbProblem()) return Promise.resolve();
     fbPromise = (async () => {
         try {
             if (!firebase.apps.length) firebase.initializeApp(window.ML_FIREBASE);
-                        fdb = firebase.firestore();
-            try { await Promise.race([firebase.auth().signInAnonymously(), new Promise((_, rej) => setTimeout(() => rej(new Error('auth timeout')), 15000))]); } catch (e) { console.warn('anon auth', e); }
+            fdb = firebase.firestore();
+            // Sign in anonymously, but do not block the public vendors/jobs sync
+            // on it. Sign-in can be slow, so the logs listener and backfill wait
+            // for auth via onAuthStateChanged below; a slow sign-in no longer
+            // makes the log writes go out unauthenticated and fail silently.
+            if (!firebase.auth().currentUser) firebase.auth().signInAnonymously().catch((e) => console.warn('anon auth', e));
+            firebase.auth().onAuthStateChanged((u) => { if (u) attachLogsListener(); });
             await Promise.race([
                 fdb.collection('vendors').limit(1).get(),
                 new Promise((_, rej) => setTimeout(() => rej({ code: 'database timed out' }), 20000))
@@ -1862,11 +1888,9 @@ function fbInit() {
                 if (firstVendors) { firstVendors = false; logs.forEach(l => syncJob(l)); }
             }, err => { fbError = err.code || err.message; const st = document.getElementById('vm-status'); if (st) { st.style.color = 'var(--danger)'; st.textContent = 'Database error: ' + fbError; } });
             fdb.collection('jobs').onSnapshot(snap => snap.docChanges().forEach(ch => { if (ch.type !== 'removed') applyJob(ch.doc.data()); }), () => {});
-            fdb.collection('logs').onSnapshot(snap => snap.docChanges().forEach(ch => {
-                if (ch.type === 'removed') { const l = logs.find(x => x.id === ch.doc.id); if (l) dbDelete(l.id); return; }
-                applyLog(ch.doc.data());
-            }), (err) => { console.warn('logs sync', err); });
-            logs.forEach(l => { try { syncLog(l).catch(() => {}); } catch (e) {} });
+            // Attach the logs listener now if already signed in; otherwise the
+            // onAuthStateChanged handler above attaches it when sign-in lands.
+            attachLogsListener();
         } catch (e) {
             fbError = e.code || e.message || 'error';
             fdb = null;
@@ -1941,6 +1965,7 @@ function syncLogData(l) {
 }
 async function syncLog(log) {
     if (!fdb) return;
+    if (!firebase.auth().currentUser) return;
     const sig = logSig(log);
     if (log.logSig === sig && log.logSynced) return;
     await fdb.collection('logs').doc(log.id).set(syncLogData(log), { merge: true });
@@ -2015,12 +2040,13 @@ async function init() {
     updateBellIndicator();
     await setupSW();
     checkDue();
-    setInterval(() => { checkDue(); updateBellIndicator(); }, 30000);
+    setInterval(() => { checkDue(); updateBellIndicator(); flushUnsyncedLogs(); }, 30000);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             Promise.all([loadLogs(), loadItems()]).then(() => {
                 if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else { renderFilters(); renderList(); }
                 checkDue();
+                flushUnsyncedLogs();
             });
         }
     });
