@@ -1751,7 +1751,7 @@ function renderSettings() {
     const sp = document.getElementById('set-save-phone');
     if (sc) sc.classList.toggle('on', on);
     if (sp) sp.classList.toggle('on', !on);
-    const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    const cur = (document.documentElement && typeof document.documentElement.getAttribute === 'function' && document.documentElement.getAttribute('data-theme') === 'light') ? 'light' : 'dark';
     const dk = document.getElementById('set-theme-dark');
     const lt = document.getElementById('set-theme-light');
     if (dk) dk.classList.toggle('on', cur !== 'light');
@@ -1764,6 +1764,7 @@ function renderSettings() {
     }
 }
 async function syncNow() {
+    ensureSignedIn();
     flushUnsyncedLogs();
     await migratePhoneLogsToCloud();
     renderSettings();
@@ -2000,6 +2001,7 @@ async function migratePhoneLogsToCloud() {
         for (const l of phoneLogs) { await syncLog(l); }
         try { localStorage.setItem('ml-cloud-migrated-v1', '1'); } catch (e) {}
         toast(`${phoneLogs.length} log${phoneLogs.length > 1 ? 's' : ''} moved to the Cloud`, 'success');
+        try { if (typeof renderSettings === 'function') renderSettings(); } catch (e) {}
     } catch (e) {
         noteSyncError(e);
     } finally {
@@ -2026,6 +2028,16 @@ function detachLogsListener() {
     try { if (logsUnsub) logsUnsub(); } catch (e) {}
     logsUnsub = null;
     fbLogsReady = false;
+}
+/* Anonymous sign-in can be slow or fail once, and the log sync only runs
+ * after sign-in. Retry it whenever the app checks for due logs, so a
+ * stuck sign-in does not leave logs waiting to sync forever. */
+function ensureSignedIn() {
+    try {
+        if (fdb && !firebase.auth().currentUser) {
+            firebase.auth().signInAnonymously().catch((e) => console.warn('anon auth retry', e));
+        }
+    } catch (e) {}
 }
 function attachLogsListener() {
     if (!fdb || fbLogsReady || !firebase.auth().currentUser) return;
@@ -2247,12 +2259,13 @@ async function init() {
     updateBellIndicator();
     await setupSW();
     checkDue();
-    setInterval(() => { checkDue(); updateBellIndicator(); flushUnsyncedLogs(); migratePhoneLogsToCloud(); }, 30000);
+    setInterval(() => { checkDue(); updateBellIndicator(); ensureSignedIn(); flushUnsyncedLogs(); migratePhoneLogsToCloud(); }, 30000);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             Promise.all([loadLogs(), loadItems()]).then(() => {
                 if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else { renderFilters(); renderList(); }
                 checkDue();
+                ensureSignedIn();
                 flushUnsyncedLogs();
                 migratePhoneLogsToCloud();
             });
