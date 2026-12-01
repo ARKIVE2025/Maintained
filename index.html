@@ -2031,10 +2031,13 @@ function detachLogsListener() {
 }
 /* Anonymous sign-in can be slow or fail once, and the log sync only runs
  * after sign-in. Retry it whenever the app checks for due logs, so a
- * stuck sign-in does not leave logs waiting to sync forever. */
+ * stuck sign-in does not leave logs waiting to sync forever. If the whole
+ * Firebase setup timed out (fdb is null), retry the setup itself first —
+ * otherwise there is nothing to sign in to. */
 function ensureSignedIn() {
     try {
-        if (fdb && !firebase.auth().currentUser) {
+        if (!fdb) { fbInit(); return; }
+        if (!firebase.auth().currentUser) {
             firebase.auth().signInAnonymously().catch((e) => console.warn('anon auth retry', e));
         }
     } catch (e) {}
@@ -2072,7 +2075,7 @@ function fbInit() {
             firebase.auth().onAuthStateChanged((u) => { if (u) attachLogsListener(); });
             await Promise.race([
                 fdb.collection('vendors').limit(1).get(),
-                new Promise((_, rej) => setTimeout(() => rej({ code: 'database timed out' }), 20000))
+                new Promise((_, rej) => setTimeout(() => rej({ code: 'database timed out' }), 60000))
             ]);
             fbError = '';
             fdb.collection('vendors').onSnapshot(snap => {
