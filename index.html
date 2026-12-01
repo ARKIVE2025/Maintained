@@ -169,6 +169,12 @@
             background: var(--danger); border: 1.5px solid var(--bg);
             animation: fabPulse 2s ease-in-out infinite;
         }
+        /* ===== Settings ===== */
+        .set-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; }
+        .set-opt { padding: 8px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; background: var(--elevated); color: var(--muted); border: 1px solid var(--border); transition: all 0.2s; }
+        .set-opt.on { background: var(--accent-dim); color: var(--accent); border-color: rgba(245,158,11,0.35); }
+        .set-btn { padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; background: var(--accent-dim); color: var(--accent); border: 1px solid rgba(245,158,11,0.25); transition: all 0.2s; }
+        .set-btn:active { transform: scale(0.97); }
         /* ===== Light theme ===== */
         [data-theme="light"] {
             --bg: #F5F4F0; --card: #FFFFFF; --elevated: #EFEDE7;
@@ -263,10 +269,6 @@
             <p class="text-xs mt-0.5" style="color: var(--muted);">Track. Fix. Done.</p>
         </div>
         <div class="flex items-center gap-2">
-            <button id="bk-btn" class="bell-btn" title="Backup"><i class="fa-solid fa-file-export"></i></button>
-            <button id="rs-btn" class="bell-btn" title="Restore"><i class="fa-solid fa-file-import"></i></button>
-            <input type="file" id="rs-file" accept=".json,application/json" class="hidden">
-            <button id="theme-btn" class="bell-btn" title="Dark / Light"><i class="fa-solid fa-sun"></i></button>
             <button id="notif-btn" class="bell-btn" title="Notifications">
                 <i class="fa-solid fa-bell"></i>
             </button>
@@ -284,6 +286,7 @@
     <button class="tab-btn" data-tab="bookings"><i class="fa-solid fa-screwdriver-wrench"></i> Bookings</button>
     <button class="tab-btn" data-tab="items"><i class="fa-solid fa-cart-shopping"></i> Items Needed</button>
     <button class="tab-btn" data-tab="calendar"><i class="fa-solid fa-calendar-days"></i> Calendar</button>
+    <button class="tab-btn" data-tab="settings"><i class="fa-solid fa-gear"></i> Settings</button>
 </nav>
 
 <div id="logs-view">
@@ -364,6 +367,49 @@
     <div id="cal-grid" class="cal-grid"></div>
     <h3 id="cal-day-title" class="text-sm font-bold mt-4 mb-2"></h3>
     <div id="cal-day-list" class="flex flex-col gap-2"></div>
+</section>
+
+<!-- Settings -->
+<section id="settings-view" class="hidden px-5 py-3 pb-28">
+    <div class="flex flex-col gap-3">
+        <!-- Sync -->
+        <div class="set-card">
+            <h3 class="text-sm font-bold mb-1"><i class="fa-solid fa-cloud-arrow-up mr-1" style="color: var(--accent);"></i> Sync</h3>
+            <p class="text-xs mb-3" style="color: var(--muted);">Logs save to the Cloud. The phone keeps a copy so due notifications still work.</p>
+            <div id="set-sync-status" class="text-xs font-mono mb-2" style="color: var(--muted);"></div>
+            <div id="set-sync-counts" class="text-xs font-mono mb-3" style="color: var(--muted);"></div>
+            <button type="button" id="set-sync-now" class="set-btn w-full"><i class="fa-solid fa-rotate mr-1"></i> Sync now</button>
+        </div>
+        <!-- Save -->
+        <div class="set-card">
+            <h3 class="text-sm font-bold mb-1"><i class="fa-solid fa-floppy-disk mr-1" style="color: var(--accent);"></i> Save</h3>
+            <p class="text-xs mb-3" style="color: var(--muted);">Where new logs are saved. Turn Cloud off to keep logs on this phone only.</p>
+            <div class="flex gap-2">
+                <button type="button" id="set-save-cloud" class="set-opt flex-1">Cloud + Phone</button>
+                <button type="button" id="set-save-phone" class="set-opt flex-1">Phone only</button>
+            </div>
+        </div>
+        <!-- Appearance -->
+        <div class="set-card">
+            <h3 class="text-sm font-bold mb-1"><i class="fa-solid fa-circle-half-stroke mr-1" style="color: var(--accent);"></i> Appearance</h3>
+            <p class="text-xs mb-3" style="color: var(--muted);">Light or dark theme.</p>
+            <div class="flex gap-2">
+                <button type="button" id="set-theme-dark" class="set-opt flex-1">Dark</button>
+                <button type="button" id="set-theme-light" class="set-opt flex-1">Light</button>
+            </div>
+        </div>
+        <!-- Import / Export -->
+        <div class="set-card">
+            <h3 class="text-sm font-bold mb-1"><i class="fa-solid fa-file-export mr-1" style="color: var(--accent);"></i> Import / Export</h3>
+            <p class="text-xs mb-3" style="color: var(--muted);">Back up all logs, items and bookings to a file, or restore from one.</p>
+            <div id="set-backup-info" class="text-xs font-mono mb-3" style="color: var(--muted);"></div>
+            <div class="flex gap-2">
+                <button type="button" id="set-backup-btn" class="set-btn flex-1"><i class="fa-solid fa-file-export mr-1"></i> Backup</button>
+                <button type="button" id="set-restore-btn" class="set-btn flex-1"><i class="fa-solid fa-file-import mr-1"></i> Restore</button>
+            </div>
+            <input type="file" id="rs-file" accept=".json,application/json" class="hidden">
+        </div>
+    </div>
 </section>
 
 <!-- FAB -->
@@ -634,7 +680,7 @@ async function dbPut(log, opts) {
     if (i < 0) logs.push(log);
     try { await idbPutLog(log); } catch (e) {}
     markDirty();
-    if (!(opts && opts.remote)) {
+    if (!(opts && opts.remote) && cloudSaveEnabled()) {
         try { syncJob(log); } catch (e) {}
         try { syncLog(log).catch(noteSyncError); } catch (e) { noteSyncError(e); }
     }
@@ -1410,12 +1456,13 @@ function setTab(t) {
     currentTab = t;
     currentFilter = 'all';
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
-    document.getElementById('logs-view').classList.toggle('hidden', t === 'items' || t === 'calendar' || t === 'bookings');
+    document.getElementById('logs-view').classList.toggle('hidden', t === 'items' || t === 'calendar' || t === 'bookings' || t === 'settings');
     document.getElementById('items-view').classList.toggle('hidden', t !== 'items');
     document.getElementById('cal-view').classList.toggle('hidden', t !== 'calendar');
     document.getElementById('book-view').classList.toggle('hidden', t !== 'bookings');
-    $fab.classList.toggle('hidden', t === 'items' || t === 'calendar');
-    if (t === 'items') { renderItems(); } else if (t === 'calendar') { renderCalendar(); } else if (t === 'bookings') { bookStatusFilter = 'all'; renderBookings(); } else { renderFilters(); renderList(); }
+    document.getElementById('settings-view').classList.toggle('hidden', t !== 'settings');
+    $fab.classList.toggle('hidden', t === 'items' || t === 'calendar' || t === 'settings');
+    if (t === 'items') { renderItems(); } else if (t === 'calendar') { renderCalendar(); } else if (t === 'bookings') { bookStatusFilter = 'all'; renderBookings(); } else if (t === 'settings') { renderSettings(); } else { renderFilters(); renderList(); }
     vibrate(5);
 }
 document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => setTab(b.dataset.tab)));
@@ -1544,8 +1591,6 @@ async function exportBackup(silent) {
         return true;
     } catch (e) { if (!silent) toast('Backup failed', 'error'); return false; }
 }
-document.getElementById('bk-btn').addEventListener('click', () => exportBackup(false));
-document.getElementById('rs-btn').addEventListener('click', () => document.getElementById('rs-file').click());
 document.getElementById('rs-file').addEventListener('change', async (e) => {
     const f = e.target.files[0]; e.target.value = '';
     if (!f) return;
@@ -1557,7 +1602,7 @@ document.getElementById('rs-file').addEventListener('change', async (e) => {
         for (const b of (d.bookings || [])) { if (b && b.id) await sPut(BOOKINGS, b); }
         await migrateItems();
         await loadLogs(); await loadItems(); await loadBookings();
-        if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else { renderFilters(); renderList(); }
+        if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else if (currentTab === 'settings') renderSettings(); else { renderFilters(); renderList(); }
         toast(`Restored ${d.logs.length} logs`, 'success');
         checkDue();
     } catch (err) { toast('Restore failed: invalid file', 'error'); }
@@ -1674,16 +1719,63 @@ function applyTheme(t) {
     else document.documentElement.removeAttribute('data-theme');
     const m = document.querySelector('meta[name="theme-color"]');
     if (m) m.setAttribute('content', t === 'light' ? '#F5F4F0' : '#0C0C0C');
-    const ic = document.querySelector('#theme-btn i');
-    if (ic) ic.className = t === 'light' ? 'fa-solid fa-moon' : 'fa-solid fa-sun';
+    const dk = document.getElementById('set-theme-dark');
+    const lt = document.getElementById('set-theme-light');
+    if (dk) dk.classList.toggle('on', t !== 'light');
+    if (lt) lt.classList.toggle('on', t === 'light');
 }
-document.getElementById('theme-btn').addEventListener('click', () => {
-    const next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
-    applyTheme(next);
-    try { localStorage.setItem('ml_theme', next); } catch (e) {}
+function setThemeChoice(t) {
+    applyTheme(t);
+    try { localStorage.setItem('ml_theme', t); } catch (e) {}
     vibrate(5);
-});
+}
 (function () { let t = 'dark'; try { t = localStorage.getItem('ml_theme') === 'light' ? 'light' : 'dark'; } catch (e) {} applyTheme(t); })();
+
+/* ===== Settings ===== */
+function cloudStatusText() {
+    if (fbError) return 'Cloud: error — ' + fbError;
+    if (!fdb) return 'Cloud: not connected';
+    if (!firebase.auth().currentUser) return 'Cloud: signing in…';
+    return 'Cloud: connected';
+}
+function renderSettings() {
+    const st = document.getElementById('set-sync-status');
+    if (st) st.textContent = cloudStatusText();
+    const ct = document.getElementById('set-sync-counts');
+    if (ct) {
+        const waiting = logs.filter(l => !l.logSynced).length;
+        ct.textContent = `Logs on this phone: ${logs.length} · Waiting to sync: ${waiting}`;
+    }
+    const on = cloudSaveEnabled();
+    const sc = document.getElementById('set-save-cloud');
+    const sp = document.getElementById('set-save-phone');
+    if (sc) sc.classList.toggle('on', on);
+    if (sp) sp.classList.toggle('on', !on);
+    const cur = document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark';
+    const dk = document.getElementById('set-theme-dark');
+    const lt = document.getElementById('set-theme-light');
+    if (dk) dk.classList.toggle('on', cur !== 'light');
+    if (lt) lt.classList.toggle('on', cur === 'light');
+    const bi = document.getElementById('set-backup-info');
+    if (bi) {
+        let last = null;
+        try { last = localStorage.getItem('ml_lastBackup'); } catch (e) {}
+        bi.textContent = last ? ('Last backup: ' + fmtDate(new Date(Number(last)).toISOString())) : 'Never backed up';
+    }
+}
+async function syncNow() {
+    flushUnsyncedLogs();
+    await migratePhoneLogsToCloud();
+    renderSettings();
+    toast('Sync started — the Cloud will update shortly', 'info');
+}
+document.getElementById('set-sync-now').addEventListener('click', () => { syncNow(); vibrate(5); });
+document.getElementById('set-save-cloud').addEventListener('click', () => { setCloudSave(true); vibrate(5); });
+document.getElementById('set-save-phone').addEventListener('click', () => { setCloudSave(false); vibrate(5); });
+document.getElementById('set-theme-dark').addEventListener('click', () => setThemeChoice('dark'));
+document.getElementById('set-theme-light').addEventListener('click', () => setThemeChoice('light'));
+document.getElementById('set-backup-btn').addEventListener('click', () => exportBackup(false));
+document.getElementById('set-restore-btn').addEventListener('click', () => document.getElementById('rs-file').click());
 
 /* ===== Merge ===== */
 function openMerge(log) {
@@ -1874,7 +1966,7 @@ document.getElementById('vendor-list').addEventListener('click', async (e) => {
 let _rt = null;
 function scheduleRender() { clearTimeout(_rt); _rt = setTimeout(() => { if (currentTab !== 'items') renderList(); }, 150); }
 
-let fbPromise = null, fbError = '', fbLogsReady = false, _syncErrAt = 0;
+let fbPromise = null, fbError = '', fbLogsReady = false, _syncErrAt = 0, logsUnsub = null;
 function noteSyncError(err) {
     const now = Date.now();
     if (now - _syncErrAt < 60000) return;
@@ -1885,6 +1977,7 @@ function noteSyncError(err) {
 }
 function flushUnsyncedLogs() {
     if (!fdb || !firebase.auth().currentUser) return;
+    if (!cloudSaveEnabled()) return;
     logs.forEach(l => { try { syncLog(l).catch(noteSyncError); } catch (e) { noteSyncError(e); } });
 }
 /* One-time move of phone-only logs up to the Cloud. Runs after auth, and
@@ -1894,6 +1987,7 @@ function flushUnsyncedLogs() {
 let _migrating = false;
 async function migratePhoneLogsToCloud() {
     if (!fdb || !firebase.auth().currentUser) return;
+    if (!cloudSaveEnabled()) return;
     try { if (localStorage.getItem('ml-cloud-migrated-v1')) return; } catch (e) { return; }
     if (_migrating) return;
     _migrating = true;
@@ -1912,10 +2006,32 @@ async function migratePhoneLogsToCloud() {
         _migrating = false;
     }
 }
+/* Cloud save: when off, logs stay on this phone only (no Firestore writes,
+ * no Cloud listener). Default on. Stored in localStorage. */
+function cloudSaveEnabled() {
+    try { return localStorage.getItem('ml_cloud_save') !== 'off'; } catch (e) { return true; }
+}
+function setCloudSave(on) {
+    try { localStorage.setItem('ml_cloud_save', on ? 'on' : 'off'); } catch (e) {}
+    if (on) {
+        attachLogsListener();
+        flushUnsyncedLogs();
+        migratePhoneLogsToCloud();
+    } else {
+        detachLogsListener();
+    }
+    renderSettings();
+}
+function detachLogsListener() {
+    try { if (logsUnsub) logsUnsub(); } catch (e) {}
+    logsUnsub = null;
+    fbLogsReady = false;
+}
 function attachLogsListener() {
     if (!fdb || fbLogsReady || !firebase.auth().currentUser) return;
+    if (!cloudSaveEnabled()) return;
     fbLogsReady = true;
-    fdb.collection('logs').onSnapshot(snap => snap.docChanges().forEach(ch => {
+    logsUnsub = fdb.collection('logs').onSnapshot(snap => snap.docChanges().forEach(ch => {
         if (ch.type === 'removed') {
             // Already gone in the Cloud — drop it locally only (no Cloud delete).
             const i = logs.findIndex(x => x.id === ch.doc.id);
@@ -2030,6 +2146,7 @@ function syncLogData(l) {
 }
 async function syncLog(log) {
     if (!fdb) return;
+    if (!cloudSaveEnabled()) return;
     if (!firebase.auth().currentUser) return;
     const sig = logSig(log);
     if (log.logSig === sig && log.logSynced) return;
@@ -2124,7 +2241,7 @@ async function init() {
     await loadBookings();
     fbInit();
     const t = new URLSearchParams(location.search).get('tab');
-    setTab(['logs', 'makeready', 'bookings', 'items', 'calendar'].includes(t) ? t : 'logs');
+    setTab(['logs', 'makeready', 'bookings', 'items', 'calendar', 'settings'].includes(t) ? t : 'logs');
     if (logs.length > 0) toast(`${logs.length} log${logs.length > 1 ? 's' : ''} loaded`, 'info');
     if (logs.length === 0 && items.length === 0 && bookings.length === 0) toast('No data found. Tap restore icon to load backup file', 'info');
     updateBellIndicator();
