@@ -600,24 +600,56 @@ function dbGetAll() {
     });
 }
 
-function dbPut(log, opts) {
+/* ===== Cloud-first logs =====
+ * Firestore is the source of truth for logs. The phone keeps a copy in
+ * IndexedDB ONLY as a cache, so the service worker can still fire due-time
+ * notifications and the list shows instantly while the Cloud loads.
+ * - dbPut/dbDelete write to the Cloud (via syncLog/dropLog) and keep the
+ *   cache in step. A failed Cloud write is retried by flushUnsyncedLogs.
+ * - The Firestore listener (attachLogsListener) drives the in-memory list,
+ *   adding logs that exist in the Cloud but not on the phone.
+ * - migratePhoneLogsToCloud() is a one-time move of any logs that only
+ *   exist on the phone (e.g. apt 209) up to the Cloud. */
+function idbPutLog(log) {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(STORE, 'readwrite');
         const s = tx.objectStore(STORE);
         const req = s.put(log);
-        req.onsuccess = () => { markDirty(); if (!(opts && opts.remote)) { try { syncJob(log); } catch (e) {} try { syncLog(log).catch(noteSyncError); } catch (e) { noteSyncError(e); } } resolve(req.result); };
+        req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
     });
 }
-
-function dbDelete(id) {
+function idbDeleteLog(id) {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(STORE, 'readwrite');
         const s = tx.objectStore(STORE);
         const req = s.delete(id);
-        req.onsuccess = () => { markDirty(); try { dropJob(id); } catch (e) {} try { dropLog(id); } catch (e) {} resolve(); };
+        req.onsuccess = () => resolve();
         req.onerror = () => reject(req.error);
     });
+}
+
+async function dbPut(log, opts) {
+    const i = logs.findIndex(x => x.id === log.id);
+    if (i < 0) logs.push(log);
+    try { await idbPutLog(log); } catch (e) {}
+    markDirty();
+    if (!(opts && opts.remote)) {
+        try { syncJob(log); } catch (e) {}
+        try { syncLog(log).catch(noteSyncError); } catch (e) { noteSyncError(e); }
+    }
+    scheduleRender();
+    return log.id;
+}
+
+async function dbDelete(id) {
+    const i = logs.findIndex(x => x.id === id);
+    if (i >= 0) logs.splice(i, 1);
+    try { await idbDeleteLog(id); } catch (e) {}
+    markDirty();
+    try { dropJob(id); } catch (e) {}
+    try { dropLog(id); } catch (e) {}
+    scheduleRender();
 }
 
 function sAll(store) {
@@ -1855,14 +1887,47 @@ function flushUnsyncedLogs() {
     if (!fdb || !firebase.auth().currentUser) return;
     logs.forEach(l => { try { syncLog(l).catch(noteSyncError); } catch (e) { noteSyncError(e); } });
 }
+/* One-time move of phone-only logs up to the Cloud. Runs after auth, and
+ * retries (via the 30s interval / visibility change) until it succeeds.
+ * Idempotent: syncLog uses set-with-merge, so re-running it is harmless.
+ * The local copy is kept as the notification cache; nothing is deleted. */
+let _migrating = false;
+async function migratePhoneLogsToCloud() {
+    if (!fdb || !firebase.auth().currentUser) return;
+    try { if (localStorage.getItem('ml-cloud-migrated-v1')) return; } catch (e) { return; }
+    if (_migrating) return;
+    _migrating = true;
+    try {
+        const phoneLogs = await dbGetAll();
+        if (!phoneLogs || phoneLogs.length === 0) {
+            try { localStorage.setItem('ml-cloud-migrated-v1', '1'); } catch (e) {}
+            return;
+        }
+        for (const l of phoneLogs) { await syncLog(l); }
+        try { localStorage.setItem('ml-cloud-migrated-v1', '1'); } catch (e) {}
+        toast(`${phoneLogs.length} log${phoneLogs.length > 1 ? 's' : ''} moved to the Cloud`, 'success');
+    } catch (e) {
+        noteSyncError(e);
+    } finally {
+        _migrating = false;
+    }
+}
 function attachLogsListener() {
     if (!fdb || fbLogsReady || !firebase.auth().currentUser) return;
     fbLogsReady = true;
     fdb.collection('logs').onSnapshot(snap => snap.docChanges().forEach(ch => {
-        if (ch.type === 'removed') { const l = logs.find(x => x.id === ch.doc.id); if (l) dbDelete(l.id); return; }
+        if (ch.type === 'removed') {
+            // Already gone in the Cloud — drop it locally only (no Cloud delete).
+            const i = logs.findIndex(x => x.id === ch.doc.id);
+            if (i >= 0) logs.splice(i, 1);
+            try { idbDeleteLog(ch.doc.id); } catch (e) {}
+            scheduleRender();
+            return;
+        }
         applyLog(ch.doc.data());
     }), (err) => { console.warn('logs sync', err); noteSyncError(err); });
     flushUnsyncedLogs();
+    migratePhoneLogsToCloud();
 }
 function fbInit() {
     if (fbPromise) return fbPromise;
@@ -1972,27 +2037,52 @@ async function syncLog(log) {
     Object.assign(log, { logSig: sig, logSynced: true });
     const cur = logs.find(x => x.id === log.id);
     if (cur && cur !== log) Object.assign(cur, { logSig: sig, logSynced: true });
-    await dbPut(log, { remote: true });
+    // Persist the synced flag to the local cache (no Cloud write).
+    try { await idbPutLog(log); } catch (e) {}
     const cur2 = logs.find(x => x.id === log.id);
-    if (cur2 && cur2 !== log) { Object.assign(cur2, { logSig: sig, logSynced: true }); await dbPut(cur2, { remote: true }); }
+    if (cur2 && cur2 !== log) { Object.assign(cur2, { logSig: sig, logSynced: true }); try { await idbPutLog(cur2); } catch (e) {} }
 }
 function dropLog(id) {
     if (!fdb) return;
     fdb.collection('logs').doc(id).delete().catch(() => {});
 }
+/* Build a local log object from a Cloud doc. Images stay on the device, so a
+ * Cloud log starts with no images here; they are never overwritten by the Cloud. */
+function logFromCloud(d) {
+    return {
+        id: d.id, apartment: d.apartment, task: d.task, type: d.type || 'log',
+        requestedBy: d.requestedBy || '', status: d.status, dueAt: d.dueAt || null,
+        pinned: !!d.pinned, moveIn: d.moveIn || null, urgent: !!d.urgent,
+        needsPaint: !!d.needsPaint, needsClean: !!d.needsClean, vendor: d.vendor || '',
+        checks: d.checks || null, notified: d.notified || [], images: [],
+        createdAt: d.createdAt || new Date().toISOString(), updatedAt: d.updatedAt || new Date().toISOString()
+    };
+}
 async function applyLog(d) {
-    const log = logs.find(l => l.id === d.id);
-    if (!log) return;
+    let log = logs.find(l => l.id === d.id);
+    if (!log) {
+        // New in the Cloud (migrated, or created elsewhere) — add it.
+        log = logFromCloud(d);
+        log.logSynced = true;
+        log.logSig = logSig(log);
+        logs.push(log);
+        try { await idbPutLog(log); } catch (e) {}
+        scheduleRender();
+        checkDue();
+        return;
+    }
     const remoteUpdated = d.updatedAt || '';
     if (remoteUpdated && log.updatedAt && remoteUpdated <= log.updatedAt) return;
+    const fresh = logFromCloud(d);
     let ch = false;
-    if (d.status && log.status !== d.status) { log.status = d.status; ch = true; }
-    if ((d.dueAt || null) !== (log.dueAt || null)) { log.dueAt = d.dueAt || null; ch = true; }
-    if (Array.isArray(d.notified)) { log.notified = d.notified; ch = true; }
+    ['apartment', 'task', 'type', 'requestedBy', 'status', 'dueAt', 'pinned', 'moveIn', 'urgent', 'needsPaint', 'needsClean', 'vendor', 'checks', 'notified'].forEach(k => {
+        if (JSON.stringify(log[k]) !== JSON.stringify(fresh[k])) { log[k] = fresh[k]; ch = true; }
+    });
     if (remoteUpdated) log.updatedAt = remoteUpdated;
     if (!ch) return;
     log.logSig = logSig(log);
-    await dbPut(log, { remote: true });
+    log.logSynced = true;
+    try { await idbPutLog(log); } catch (e) {}
     scheduleRender();
     checkDue();
 }
@@ -2035,18 +2125,19 @@ async function init() {
     fbInit();
     const t = new URLSearchParams(location.search).get('tab');
     setTab(['logs', 'makeready', 'bookings', 'items', 'calendar'].includes(t) ? t : 'logs');
-    if (logs.length > 0) toast(`${logs.length} log${logs.length > 1 ? 's' : ''} loaded from device storage`, 'info');
+    if (logs.length > 0) toast(`${logs.length} log${logs.length > 1 ? 's' : ''} loaded`, 'info');
     if (logs.length === 0 && items.length === 0 && bookings.length === 0) toast('No data found. Tap restore icon to load backup file', 'info');
     updateBellIndicator();
     await setupSW();
     checkDue();
-    setInterval(() => { checkDue(); updateBellIndicator(); flushUnsyncedLogs(); }, 30000);
+    setInterval(() => { checkDue(); updateBellIndicator(); flushUnsyncedLogs(); migratePhoneLogsToCloud(); }, 30000);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             Promise.all([loadLogs(), loadItems()]).then(() => {
                 if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else { renderFilters(); renderList(); }
                 checkDue();
                 flushUnsyncedLogs();
+                migratePhoneLogsToCloud();
             });
         }
     });
