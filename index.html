@@ -1781,7 +1781,7 @@ function setThemeChoice(t) {
 function cloudStatusText() {
     if (fbError) return 'Cloud: error — ' + fbError;
     if (!fdb) return 'Cloud: not connected';
-    if (!firebase.auth().currentUser) return 'Cloud: sign in required';
+    if (!googleUser()) return 'Cloud: sign in required';
     return 'Cloud: connected';
 }
 function renderSettings() {
@@ -1792,7 +1792,7 @@ function renderSettings() {
         const waiting = logs.filter(l => !l.logSynced).length;
         ct.textContent = `Logs on this phone: ${logs.length} · Waiting to sync: ${waiting}`;
     }
-    const user = (function () { try { return firebase.auth().currentUser; } catch (e) { return null; } })();
+    const user = googleUser();
     const acc = document.getElementById('set-account');
     const em = document.getElementById('set-account-email');
     const nm = document.getElementById('set-account-name');
@@ -2091,12 +2091,19 @@ function detachLogsListener() {
  * The sign-in overlay is the app's front door — it covers the whole app
  * until a Google sign-in completes. Visibility is driven by
  * onAuthStateChanged (in fbInit) and re-checked by ensureSignedIn(). */
+/* A Google-signed-in user only. A stale anonymous session (persisted from
+ * before the Google switch) is NOT a signed-in user — it must not hide
+ * the gate, report the Cloud as connected, or show a blank account. */
+function googleUser() {
+    try {
+        const u = firebase.auth().currentUser;
+        return (u && !u.isAnonymous) ? u : null;
+    } catch (e) { return null; }
+}
 function updateSigninOverlay() {
     const ov = document.getElementById('signin-overlay');
     if (!ov) return;
-    let user = null;
-    try { user = firebase.auth().currentUser; } catch (e) {}
-    if (user) ov.classList.add('hidden');
+    if (googleUser()) ov.classList.add('hidden');
     else ov.classList.remove('hidden');
 }
 function setSigninLoading(on) {
@@ -2144,11 +2151,12 @@ async function signOutGoogle() {
  * Called from the 30s interval, visibilitychange and Sync now. */
 function ensureSignedIn() {
     try {
-        if (!firebase.auth().currentUser) updateSigninOverlay();
+        if (!googleUser()) updateSigninOverlay();
     } catch (e) {}
 }
 function attachLogsListener() {
     if (!fdb || fbLogsReady || !firebase.auth().currentUser) return;
+    if (firebase.auth().currentUser.isAnonymous) return;
     if (!cloudSaveEnabled()) return;
     fbLogsReady = true;
     logsUnsub = fdb.collection('logs').onSnapshot(snap => snap.docChanges().forEach(ch => {
@@ -2172,27 +2180,35 @@ function fbInit() {
         try {
             if (!firebase.apps.length) firebase.initializeApp(window.ML_FIREBASE);
             fdb = firebase.firestore();
-            // Google sign-in (redirect flow, most reliable on mobile). Handle
-            // the return from Google first: getRedirectResult resolves with
-            // the signed-in user (or null when there was no redirect). A
-            // failure is surfaced on the sign-in overlay instead of crashing
-            // init, and no redirect result is normal on a fresh load. The
-            // public vendors/jobs sync below does not wait on sign-in.
+            // A stale anonymous session (persisted from before the Google
+            // switch) must not linger: sign it out silently so it cannot
+            // hide the gate or report the Cloud as connected. This deletes
+            // no logs — the phone copy stays in IndexedDB.
             try {
-                setSigninLoading(true);
-                await firebase.auth().getRedirectResult();
-            } catch (e) {
+                const stale = firebase.auth().currentUser;
+                if (stale && stale.isAnonymous) firebase.auth().signOut().catch(() => {});
+            } catch (e) {}
+            // Google sign-in (redirect flow, most reliable on mobile). Handle
+            // the return from Google in the background: getRedirectResult
+            // resolves with the signed-in user (or null when there was no
+            // redirect). It must NOT disable the sign-in button or show a
+            // spinner — on a slow connection it can take minutes, and the
+            // button has to stay clickable from the moment the page loads.
+            // A failure is surfaced on the sign-in overlay instead of
+            // crashing init, and no redirect result is normal on a fresh
+            // load. The public vendors/jobs sync below does not wait on
+            // sign-in.
+            firebase.auth().getRedirectResult().catch((e) => {
                 console.warn('redirect result', e);
                 showSigninError('Google sign-in did not complete. Please try again.');
-            } finally {
-                setSigninLoading(false);
-            }
+            });
             // Drive the sign-in overlay and the logs listener from auth state:
-            // a signed-in user hides the overlay and starts the Cloud sync;
-            // no user shows the overlay so the app is never used signed-out.
+            // a Google-signed-in user hides the overlay and starts the Cloud
+            // sync; no user (or a stale anonymous one) shows the overlay so
+            // the app is never used signed-out.
             firebase.auth().onAuthStateChanged((u) => {
                 updateSigninOverlay();
-                if (u) attachLogsListener();
+                if (u && !u.isAnonymous) attachLogsListener();
             });
             await Promise.race([
                 fdb.collection('vendors').limit(1).get(),
