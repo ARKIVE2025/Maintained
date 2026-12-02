@@ -175,6 +175,24 @@
         .set-opt.on { background: var(--accent-dim); color: var(--accent); border-color: rgba(245,158,11,0.35); }
         .set-btn { padding: 10px 14px; border-radius: 10px; font-size: 13px; font-weight: 700; background: var(--accent-dim); color: var(--accent); border: 1px solid rgba(245,158,11,0.25); transition: all 0.2s; }
         .set-btn:active { transform: scale(0.97); }
+        /* ===== Sign-in overlay (Google sign-in front door) ===== */
+        #signin-overlay { position: fixed; inset: 0; z-index: 1000; background: var(--bg); background-image: radial-gradient(ellipse at 50% 0%, rgba(245,158,11,0.07) 0%, transparent 60%); overflow-y: auto; }
+        .signin-card { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 32px 24px 24px; box-shadow: 0 30px 80px -20px rgba(0,0,0,0.95), 0 0 0 1px rgba(245,158,11,0.05); }
+        .signin-badge { width: 64px; height: 64px; border-radius: 18px; background: var(--accent-dim); border: 1px solid rgba(245,158,11,0.35); color: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 28px; box-shadow: 0 4px 24px rgba(245,158,11,0.2); }
+        .signin-title { font-size: 28px; font-weight: 700; letter-spacing: -0.02em; color: var(--accent); margin-top: 16px; }
+        .signin-tagline { font-size: 13px; color: var(--muted); margin-top: 2px; }
+        .signin-sub { font-size: 14px; line-height: 1.5; color: var(--fg); opacity: 0.85; text-align: center; margin: 20px 0; }
+        .google-btn { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; background: #ffffff; color: #1f1f1f; font-family: 'Space Grotesk', sans-serif; font-weight: 600; font-size: 15px; padding: 13px 16px; border-radius: 12px; border: 1px solid #dadce0; cursor: pointer; transition: transform 0.15s, box-shadow 0.2s; box-shadow: 0 1px 3px rgba(0,0,0,0.3); }
+        .google-btn:hover { box-shadow: 0 2px 8px rgba(0,0,0,0.4); }
+        .google-btn:active { transform: scale(0.98); }
+        .google-btn:disabled { opacity: 0.6; cursor: default; }
+        .signin-loading { display: flex; align-items: center; justify-content: center; gap: 10px; font-size: 13px; color: var(--muted); margin-top: 16px; }
+        .signin-spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: signinSpin 0.8s linear infinite; }
+        @keyframes signinSpin { to { transform: rotate(360deg); } }
+        .signin-error { font-size: 13px; line-height: 1.5; color: var(--danger); background: rgba(239,68,68,0.08); border: 1px solid rgba(239,68,68,0.3); border-radius: 10px; padding: 10px 12px; margin-top: 16px; text-align: center; }
+        .signin-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; margin-top: 24px; }
+        .signin-divider::before, .signin-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+        .signin-privacy { font-size: 12px; color: var(--muted); text-align: center; margin-top: 12px; }
         /* ===== Light theme ===== */
         [data-theme="light"] {
             --bg: #F5F4F0; --card: #FFFFFF; --elevated: #EFEDE7;
@@ -255,6 +273,28 @@
     </style>
 </head>
 <body>
+
+<!-- Sign-in overlay — full-screen Google sign-in page. Visible by default; hidden by onAuthStateChanged once a user is signed in. Covers the whole app until sign-in completes. -->
+<div id="signin-overlay">
+    <div class="min-h-full w-full flex items-center justify-center px-5 py-10">
+        <div class="signin-card w-full max-w-sm">
+            <div class="flex flex-col items-center text-center">
+                <div class="signin-badge"><i class="fa-solid fa-wrench"></i></div>
+                <h1 class="signin-title">MaintainLog</h1>
+                <p class="signin-tagline">Track. Fix. Done.</p>
+            </div>
+            <p class="signin-sub">Sign in to sync your logs to the Cloud and keep them backed up.</p>
+            <button type="button" id="signin-google-btn" class="google-btn">
+                <svg width="20" height="20" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.611,20.083H42V20H24v8h11.303c-1.649,4.657-6.08,8-11.303,8c-6.627,0-12-5.373-12-12c0-6.627,5.373-12,12-12c3.059,0,5.842,1.154,7.961,3.039l5.657-5.657C34.046,6.053,29.268,4,24,4C12.955,4,4,12.955,4,24c0,11.045,8.955,20,20,20c11.045,0,20-8.955,20-20C44,22.659,43.862,21.35,43.611,20.083z"/><path fill="#FF3D00" d="M6.306,14.691l6.571,4.819C14.655,15.108,18.961,12,24,12c3.059,0,5.842,1.154,7.961,3.039l5.657-5.657C34.046,6.053,29.268,4,24,4C16.318,4,9.656,8.337,6.306,14.691z"/><path fill="#4CAF50" d="M24,44c5.166,0,9.86-1.977,13.409-5.192l-6.19-5.238C29.211,35.091,26.715,36,24,36c-5.202,0-9.619-3.317-11.283-7.946l-6.522,5.025C9.505,39.556,16.227,44,24,44z"/><path fill="#1976D2" d="M43.611,20.083H42V20H24v8h11.303c-0.792,2.237-2.231,4.166-4.087,5.571c0.001-0.001,0.002-0.002,0.003-0.003l6.19,5.238C36.971,39.205,44,34,44,24C44,22.659,43.862,21.35,43.611,20.083z"/></svg>
+                <span>Sign in with Google</span>
+            </button>
+            <div id="signin-loading" class="hidden signin-loading"><span class="signin-spinner"></span><span>Signing in…</span></div>
+            <div id="signin-error" class="hidden signin-error"></div>
+            <div class="signin-divider"><span>Secured by Google Sign-In</span></div>
+            <p class="signin-privacy">Your logs are private to your account.</p>
+        </div>
+    </div>
+</div>
 
 <!-- Toast Container -->
 <div id="toast-wrap" class="fixed bottom-20 left-0 right-0 z-[999] flex flex-col items-center gap-2 pointer-events-none px-4"></div>
@@ -378,7 +418,13 @@
             <p class="text-xs mb-3" style="color: var(--muted);">Logs save to the Cloud. The phone keeps a copy so due notifications still work.</p>
             <div id="set-sync-status" class="text-xs font-mono mb-2" style="color: var(--muted);"></div>
             <div id="set-sync-counts" class="text-xs font-mono mb-3" style="color: var(--muted);"></div>
+            <div id="set-account" class="hidden mb-3">
+                <div class="text-xs font-mono mb-1" style="color: var(--muted);">Signed in as</div>
+                <div id="set-account-email" class="text-sm font-semibold" style="color: var(--fg);"></div>
+                <div id="set-account-name" class="text-xs" style="color: var(--muted);"></div>
+            </div>
             <button type="button" id="set-sync-now" class="set-btn w-full"><i class="fa-solid fa-rotate mr-1"></i> Sync now</button>
+            <button type="button" id="set-sign-out" class="set-btn w-full hidden mt-2"><i class="fa-solid fa-right-from-bracket mr-1"></i> Sign out</button>
         </div>
         <!-- Save -->
         <div class="set-card">
@@ -1735,7 +1781,7 @@ function setThemeChoice(t) {
 function cloudStatusText() {
     if (fbError) return 'Cloud: error — ' + fbError;
     if (!fdb) return 'Cloud: not connected';
-    if (!firebase.auth().currentUser) return 'Cloud: signing in…';
+    if (!firebase.auth().currentUser) return 'Cloud: sign in required';
     return 'Cloud: connected';
 }
 function renderSettings() {
@@ -1746,6 +1792,15 @@ function renderSettings() {
         const waiting = logs.filter(l => !l.logSynced).length;
         ct.textContent = `Logs on this phone: ${logs.length} · Waiting to sync: ${waiting}`;
     }
+    const user = (function () { try { return firebase.auth().currentUser; } catch (e) { return null; } })();
+    const acc = document.getElementById('set-account');
+    const em = document.getElementById('set-account-email');
+    const nm = document.getElementById('set-account-name');
+    const so = document.getElementById('set-sign-out');
+    if (acc) acc.classList.toggle('hidden', !user);
+    if (em) em.textContent = user ? (user.email || '') : '';
+    if (nm) nm.textContent = user ? (user.displayName || '') : '';
+    if (so) so.classList.toggle('hidden', !user);
     const on = cloudSaveEnabled();
     const sc = document.getElementById('set-save-cloud');
     const sp = document.getElementById('set-save-phone');
@@ -2029,35 +2084,67 @@ function detachLogsListener() {
     logsUnsub = null;
     fbLogsReady = false;
 }
-/* Anonymous sign-in itself can hang forever on a slow connection — the
- * 60s guard in fbInit only covers the vendors read, not the sign-in, so
- * a hung sign-in left the Cloud status on "signing in…" with nothing
- * ever timing it out. Race the sign-in against a timeout so a hung
- * attempt fails fast and the next retry (30s interval, visibilitychange,
- * Sync now) gets another chance. The timeout is 300s (5 minutes): a
- * browser test on Dec 2 showed the sign-in taking ~3 minutes to
- * complete, so the original 60s budget was killing slow-but-working
- * sign-ins before they could finish. A real slow sign-in measured ~47s
- * via REST; 300s gives ample headroom while still failing fast if the
- * sign-in is genuinely hung. */
-function signInAnonymouslyWithTimeout(ms) {
-    ms = ms || 300000;
-    return Promise.race([
-        firebase.auth().signInAnonymously(),
-        new Promise((_, rej) => setTimeout(() => rej({ code: 'auth/sign-in timed out' }), ms))
-    ]);
+/* ===== Google sign-in ===== */
+/* Sign-in is Google-only (signInWithRedirect, the most reliable flow on
+ * mobile). Anonymous sign-in was removed Dec 2: it took ~3 minutes on a
+ * slow connection, so the Cloud stayed empty and the logs never synced.
+ * The sign-in overlay is the app's front door — it covers the whole app
+ * until a Google sign-in completes. Visibility is driven by
+ * onAuthStateChanged (in fbInit) and re-checked by ensureSignedIn(). */
+function updateSigninOverlay() {
+    const ov = document.getElementById('signin-overlay');
+    if (!ov) return;
+    let user = null;
+    try { user = firebase.auth().currentUser; } catch (e) {}
+    if (user) ov.classList.add('hidden');
+    else ov.classList.remove('hidden');
 }
-/* Anonymous sign-in can be slow or fail once, and the log sync only runs
- * after sign-in. Retry it whenever the app checks for due logs, so a
- * stuck sign-in does not leave logs waiting to sync forever. If the whole
- * Firebase setup timed out (fdb is null), retry the setup itself first —
- * otherwise there is nothing to sign in to. */
+function setSigninLoading(on) {
+    const btn = document.getElementById('signin-google-btn');
+    const ld = document.getElementById('signin-loading');
+    const err = document.getElementById('signin-error');
+    if (btn) btn.disabled = on;
+    if (ld) ld.classList.toggle('hidden', !on);
+    if (on && err) err.classList.add('hidden');
+}
+function showSigninError(msg) {
+    const err = document.getElementById('signin-error');
+    if (!err) return;
+    err.textContent = msg;
+    err.classList.remove('hidden');
+}
+async function startGoogleSignIn() {
+    setSigninLoading(true);
+    try {
+        const provider = new firebase.auth.GoogleAuthProvider();
+        await firebase.auth().signInWithRedirect(provider);
+        // The page navigates away to Google; on return, getRedirectResult()
+        // in fbInit() and onAuthStateChanged handle the signed-in state.
+    } catch (e) {
+        setSigninLoading(false);
+        showSigninError('Could not start Google sign-in. Check your connection and try again.');
+        console.warn('google sign-in', e);
+    }
+}
+/* Sign out detaches the Cloud logs listener and shows the sign-in overlay
+ * again. It never deletes any logs — the phone copy stays in IndexedDB. */
+async function signOutGoogle() {
+    try {
+        detachLogsListener();
+        await firebase.auth().signOut();
+    } catch (e) {
+        console.warn('sign out', e);
+    }
+    updateSigninOverlay();
+    renderSettings();
+}
+/* This helper no longer attempts any sign-in. If there is no signed-in
+ * user it only makes sure the sign-in overlay is visible, so the user is
+ * never left looking at an empty app. If a user exists it does nothing.
+ * Called from the 30s interval, visibilitychange and Sync now. */
 function ensureSignedIn() {
     try {
-        if (!fdb) { fbInit(); return; }
-        if (!firebase.auth().currentUser) {
-            signInAnonymouslyWithTimeout().catch((e) => console.warn('anon auth retry', e));
-        }
+        if (!firebase.auth().currentUser) updateSigninOverlay();
     } catch (e) {}
 }
 function attachLogsListener() {
@@ -2085,15 +2172,28 @@ function fbInit() {
         try {
             if (!firebase.apps.length) firebase.initializeApp(window.ML_FIREBASE);
             fdb = firebase.firestore();
-            // Sign in anonymously, but do not block the public vendors/jobs sync
-            // on it. Sign-in can be slow, so the logs listener and backfill wait
-            // for auth via onAuthStateChanged below; a slow sign-in no longer
-            // makes the log writes go out unauthenticated and fail silently.
-            // The sign-in itself is raced against a 300s timeout (see
-            // signInAnonymouslyWithTimeout) so a hung sign-in fails fast
-            // and retries instead of leaving the Cloud status stuck.
-            if (!firebase.auth().currentUser) signInAnonymouslyWithTimeout().catch((e) => console.warn('anon auth', e));
-            firebase.auth().onAuthStateChanged((u) => { if (u) attachLogsListener(); });
+            // Google sign-in (redirect flow, most reliable on mobile). Handle
+            // the return from Google first: getRedirectResult resolves with
+            // the signed-in user (or null when there was no redirect). A
+            // failure is surfaced on the sign-in overlay instead of crashing
+            // init, and no redirect result is normal on a fresh load. The
+            // public vendors/jobs sync below does not wait on sign-in.
+            try {
+                setSigninLoading(true);
+                await firebase.auth().getRedirectResult();
+            } catch (e) {
+                console.warn('redirect result', e);
+                showSigninError('Google sign-in did not complete. Please try again.');
+            } finally {
+                setSigninLoading(false);
+            }
+            // Drive the sign-in overlay and the logs listener from auth state:
+            // a signed-in user hides the overlay and starts the Cloud sync;
+            // no user shows the overlay so the app is never used signed-out.
+            firebase.auth().onAuthStateChanged((u) => {
+                updateSigninOverlay();
+                if (u) attachLogsListener();
+            });
             await Promise.race([
                 fdb.collection('vendors').limit(1).get(),
                 new Promise((_, rej) => setTimeout(() => rej({ code: 'database timed out' }), 60000))
@@ -2117,6 +2217,9 @@ function fbInit() {
     })();
     return fbPromise;
 }
+
+document.getElementById('signin-google-btn').addEventListener('click', () => { startGoogleSignIn(); vibrate(5); });
+document.getElementById('set-sign-out').addEventListener('click', () => { signOutGoogle(); vibrate(5); });
 
 function jobSig(l) {
     return JSON.stringify([l.apartment, l.task, l.moveIn || '', !!l.urgent, !!l.needsPaint, !!l.needsClean, l.vendor || '', !!(l.checks && l.checks.paint), !!(l.checks && l.checks.clean), l.status === 'completed']);
