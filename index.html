@@ -2032,12 +2032,16 @@ function detachLogsListener() {
 /* Anonymous sign-in itself can hang forever on a slow connection — the
  * 60s guard in fbInit only covers the vendors read, not the sign-in, so
  * a hung sign-in left the Cloud status on "signing in…" with nothing
- * ever timing it out. Race the sign-in against a 60s timeout (same
- * budget as the vendors read; a real slow sign-in measured ~47s) so a
- * hung attempt fails fast and the next retry (30s interval,
- * visibilitychange, Sync now) gets another chance. */
+ * ever timing it out. Race the sign-in against a timeout so a hung
+ * attempt fails fast and the next retry (30s interval, visibilitychange,
+ * Sync now) gets another chance. The timeout is 300s (5 minutes): a
+ * browser test on Dec 2 showed the sign-in taking ~3 minutes to
+ * complete, so the original 60s budget was killing slow-but-working
+ * sign-ins before they could finish. A real slow sign-in measured ~47s
+ * via REST; 300s gives ample headroom while still failing fast if the
+ * sign-in is genuinely hung. */
 function signInAnonymouslyWithTimeout(ms) {
-    ms = ms || 60000;
+    ms = ms || 300000;
     return Promise.race([
         firebase.auth().signInAnonymously(),
         new Promise((_, rej) => setTimeout(() => rej({ code: 'auth/sign-in timed out' }), ms))
@@ -2085,7 +2089,7 @@ function fbInit() {
             // on it. Sign-in can be slow, so the logs listener and backfill wait
             // for auth via onAuthStateChanged below; a slow sign-in no longer
             // makes the log writes go out unauthenticated and fail silently.
-            // The sign-in itself is raced against a 60s timeout (see
+            // The sign-in itself is raced against a 300s timeout (see
             // signInAnonymouslyWithTimeout) so a hung sign-in fails fast
             // and retries instead of leaving the Cloud status stuck.
             if (!firebase.auth().currentUser) signInAnonymouslyWithTimeout().catch((e) => console.warn('anon auth', e));
