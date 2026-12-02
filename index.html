@@ -2029,6 +2029,20 @@ function detachLogsListener() {
     logsUnsub = null;
     fbLogsReady = false;
 }
+/* Anonymous sign-in itself can hang forever on a slow connection — the
+ * 60s guard in fbInit only covers the vendors read, not the sign-in, so
+ * a hung sign-in left the Cloud status on "signing in…" with nothing
+ * ever timing it out. Race the sign-in against a 60s timeout (same
+ * budget as the vendors read; a real slow sign-in measured ~47s) so a
+ * hung attempt fails fast and the next retry (30s interval,
+ * visibilitychange, Sync now) gets another chance. */
+function signInAnonymouslyWithTimeout(ms) {
+    ms = ms || 60000;
+    return Promise.race([
+        firebase.auth().signInAnonymously(),
+        new Promise((_, rej) => setTimeout(() => rej({ code: 'auth/sign-in timed out' }), ms))
+    ]);
+}
 /* Anonymous sign-in can be slow or fail once, and the log sync only runs
  * after sign-in. Retry it whenever the app checks for due logs, so a
  * stuck sign-in does not leave logs waiting to sync forever. If the whole
@@ -2038,7 +2052,7 @@ function ensureSignedIn() {
     try {
         if (!fdb) { fbInit(); return; }
         if (!firebase.auth().currentUser) {
-            firebase.auth().signInAnonymously().catch((e) => console.warn('anon auth retry', e));
+            signInAnonymouslyWithTimeout().catch((e) => console.warn('anon auth retry', e));
         }
     } catch (e) {}
 }
@@ -2071,7 +2085,10 @@ function fbInit() {
             // on it. Sign-in can be slow, so the logs listener and backfill wait
             // for auth via onAuthStateChanged below; a slow sign-in no longer
             // makes the log writes go out unauthenticated and fail silently.
-            if (!firebase.auth().currentUser) firebase.auth().signInAnonymously().catch((e) => console.warn('anon auth', e));
+            // The sign-in itself is raced against a 60s timeout (see
+            // signInAnonymouslyWithTimeout) so a hung sign-in fails fast
+            // and retries instead of leaving the Cloud status stuck.
+            if (!firebase.auth().currentUser) signInAnonymouslyWithTimeout().catch((e) => console.warn('anon auth', e));
             firebase.auth().onAuthStateChanged((u) => { if (u) attachLogsListener(); });
             await Promise.race([
                 fdb.collection('vendors').limit(1).get(),
