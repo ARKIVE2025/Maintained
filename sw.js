@@ -1,5 +1,5 @@
 /* MaintainLog service worker: offline cache + due-date notifications */
-const CACHE = 'maintainlog-v7';
+const CACHE = 'maintainlog-v6';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 const DB_NAME = 'MaintainLogDB';
 // [stage, offset ms from due time]
@@ -17,12 +17,12 @@ self.addEventListener('activate', (e) => {
     );
 });
 
-// Firebase / backend calls must never be cached or intercepted
-const BYPASS = /^(firestore|identitytoolkit|securetoken|firebaseinstallations)\.googleapis\.com$|cloudfunctions\.net$|\.run\.app$|firebaseio\.com$/;
+// Only these static CDNs are cached. Everything else (Google sign-in, Firebase
+// auth/api/database, functions) goes straight to the network, untouched.
+const CDN_OK = /^(cdn\.tailwindcss\.com|cdnjs\.cloudflare\.com|fonts\.googleapis\.com|fonts\.gstatic\.com|www\.gstatic\.com)$/;
 self.addEventListener('fetch', (e) => {
     if (e.request.method !== 'GET') return;
     const u = new URL(e.request.url);
-    if (BYPASS.test(u.hostname)) return;
     if (u.origin === location.origin) {
         // own files: always try the network first so updates show immediately
         e.respondWith(
@@ -33,15 +33,16 @@ self.addEventListener('fetch', (e) => {
         );
         return;
     }
+    if (!CDN_OK.test(u.hostname)) return; // not ours to handle
     e.respondWith(
-        caches.match(e.request, { ignoreSearch: true }).then((hit) => {
+        caches.match(e.request).then((hit) => {
             const net = fetch(e.request).then((res) => {
                 if (res && (res.ok || res.type === 'opaque')) {
                     const cp = res.clone();
                     caches.open(CACHE).then((c) => c.put(e.request, cp));
                 }
                 return res;
-            }).catch(() => hit || (e.request.mode === 'navigate' ? caches.match('./index.html') : undefined));
+            }).catch(() => hit);
             return hit || net;
         })
     );
