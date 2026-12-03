@@ -2085,12 +2085,15 @@ function detachLogsListener() {
     fbLogsReady = false;
 }
 /* ===== Google sign-in ===== */
-/* Sign-in is Google-only (signInWithPopup). The redirect flow was tried
- * first, but its auth-handler step took ~30s even in a fast browser and
- * stalled on a slow connection; popup avoids that navigation entirely and
- * is proven fast on FFM. Anonymous sign-in was removed Dec 2: it took
- * ~3 minutes on a slow connection, so the Cloud stayed empty and the
- * logs never synced.
+/* Sign-in is Google-only, with the method chosen by context. Popup is
+ * faster and is used in a regular browser tab (proven fast on FFM). The
+ * installed PWA (standalone) must use redirect instead: popup does not
+ * work reliably there — it is blocked or opens where the user cannot see
+ * it, so the call hangs and the spinner never clears. Redirect is slower
+ * (its auth-handler step took ~30s even in a fast browser) but it works
+ * in both contexts, so a failed popup also falls back to redirect.
+ * Anonymous sign-in was removed Dec 2: it took ~3 minutes on a slow
+ * connection, so the Cloud stayed empty and the logs never synced.
  * The sign-in overlay is the app's front door — it covers the whole app
  * until a Google sign-in completes. Visibility is driven by
  * onAuthStateChanged (in fbInit) and re-checked by ensureSignedIn(). */
@@ -2123,16 +2126,56 @@ function showSigninError(msg) {
     err.textContent = msg;
     err.classList.remove('hidden');
 }
+/* Standalone PWA detection: the installed app (home-screen icon) runs in
+ * display-mode standalone; a regular browser tab does not. Popup sign-in
+ * does not work reliably in a standalone PWA on Android — the popup is
+ * blocked or opens where the user cannot see it, so the call hangs.
+ * Redirect IS the recommended method for a standalone PWA (it navigates
+ * the PWA itself to Google and back). Guarded: never throws; if
+ * matchMedia is unavailable, default to browser (popup). */
+function isStandalonePWA() {
+    try {
+        if (typeof navigator !== 'undefined' && navigator.standalone === true) return true;
+        if (typeof window !== 'undefined' && window.matchMedia) {
+            return window.matchMedia('(display-mode: standalone)').matches;
+        }
+    } catch (e) {}
+    return false;
+}
 async function startGoogleSignIn() {
     setSigninLoading(true);
+    const provider = new firebase.auth.GoogleAuthProvider();
     try {
-        const provider = new firebase.auth.GoogleAuthProvider();
-        await firebase.auth().signInWithPopup(provider);
-        // The popup returns a UserCredential; onAuthStateChanged hides the
-        // overlay and attaches the logs listener — nothing more to do here.
+        if (isStandalonePWA()) {
+            // Installed PWA: redirect is the only reliable method here —
+            // the popup is blocked or opens where the user cannot see it.
+            await firebase.auth().signInWithRedirect(provider);
+            // The page navigates to Google and back; fbInit's
+            // getRedirectResult() handles the return and onAuthStateChanged
+            // hides the overlay.
+        } else {
+            await firebase.auth().signInWithPopup(provider);
+            // The popup returns a UserCredential; onAuthStateChanged hides
+            // the overlay and attaches the logs listener.
+        }
     } catch (e) {
-        showSigninError('Could not start Google sign-in. Check your connection and try again.');
-        console.warn('google sign-in', e);
+        // Popup failed (e.g. blocked) — fall back to redirect, which works
+        // in both contexts. Only show the retry error if that fails too.
+        // (If redirect was already the method, the fallback is skipped and
+        // the error is shown directly.)
+        let redirected = false;
+        if (!isStandalonePWA()) {
+            try {
+                await firebase.auth().signInWithRedirect(provider);
+                redirected = true;
+            } catch (e2) {
+                console.warn('google sign-in redirect fallback failed', e2);
+            }
+        }
+        if (!redirected) {
+            showSigninError('Could not start Google sign-in. Check your connection and try again.');
+            console.warn('google sign-in', e);
+        }
     } finally {
         setSigninLoading(false);
     }
@@ -2192,9 +2235,18 @@ function fbInit() {
                 const stale = firebase.auth().currentUser;
                 if (stale && stale.isAnonymous) firebase.auth().signOut().catch(() => {});
             } catch (e) {}
-            // Google sign-in uses signInWithPopup (opened from the button
-            // tap), so there is no redirect return to handle here. The
-            // public vendors/jobs sync below does not wait on sign-in.
+            // The installed PWA signs in via redirect, so the return from
+            // Google is handled here. getRedirectResult() runs in the
+            // background and is NOT awaited — it must never disable the
+            // button or show the spinner on load (the PR #13 lesson).
+            // A null result (no redirect in progress) is normal and
+            // resolves quietly; only a real failure reaches the catch and
+            // is surfaced on the overlay.
+            firebase.auth().getRedirectResult().catch((err) => {
+                showSigninError('Google sign-in did not complete. Please try again.');
+                console.warn('redirect sign-in', err);
+            });
+            // The public vendors/jobs sync below does not wait on sign-in.
             // Drive the sign-in overlay and the logs listener from auth state:
             // a Google-signed-in user hides the overlay and starts the Cloud
             // sync; no user (or a stale anonymous one) shows the overlay so
