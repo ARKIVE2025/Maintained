@@ -2085,9 +2085,12 @@ function detachLogsListener() {
     fbLogsReady = false;
 }
 /* ===== Google sign-in ===== */
-/* Sign-in is Google-only (signInWithRedirect, the most reliable flow on
- * mobile). Anonymous sign-in was removed Dec 2: it took ~3 minutes on a
- * slow connection, so the Cloud stayed empty and the logs never synced.
+/* Sign-in is Google-only (signInWithPopup). The redirect flow was tried
+ * first, but its auth-handler step took ~30s even in a fast browser and
+ * stalled on a slow connection; popup avoids that navigation entirely and
+ * is proven fast on FFM. Anonymous sign-in was removed Dec 2: it took
+ * ~3 minutes on a slow connection, so the Cloud stayed empty and the
+ * logs never synced.
  * The sign-in overlay is the app's front door — it covers the whole app
  * until a Google sign-in completes. Visibility is driven by
  * onAuthStateChanged (in fbInit) and re-checked by ensureSignedIn(). */
@@ -2124,13 +2127,14 @@ async function startGoogleSignIn() {
     setSigninLoading(true);
     try {
         const provider = new firebase.auth.GoogleAuthProvider();
-        await firebase.auth().signInWithRedirect(provider);
-        // The page navigates away to Google; on return, getRedirectResult()
-        // in fbInit() and onAuthStateChanged handle the signed-in state.
+        await firebase.auth().signInWithPopup(provider);
+        // The popup returns a UserCredential; onAuthStateChanged hides the
+        // overlay and attaches the logs listener — nothing more to do here.
     } catch (e) {
-        setSigninLoading(false);
         showSigninError('Could not start Google sign-in. Check your connection and try again.');
         console.warn('google sign-in', e);
+    } finally {
+        setSigninLoading(false);
     }
 }
 /* Sign out detaches the Cloud logs listener and shows the sign-in overlay
@@ -2188,20 +2192,9 @@ function fbInit() {
                 const stale = firebase.auth().currentUser;
                 if (stale && stale.isAnonymous) firebase.auth().signOut().catch(() => {});
             } catch (e) {}
-            // Google sign-in (redirect flow, most reliable on mobile). Handle
-            // the return from Google in the background: getRedirectResult
-            // resolves with the signed-in user (or null when there was no
-            // redirect). It must NOT disable the sign-in button or show a
-            // spinner — on a slow connection it can take minutes, and the
-            // button has to stay clickable from the moment the page loads.
-            // A failure is surfaced on the sign-in overlay instead of
-            // crashing init, and no redirect result is normal on a fresh
-            // load. The public vendors/jobs sync below does not wait on
-            // sign-in.
-            firebase.auth().getRedirectResult().catch((e) => {
-                console.warn('redirect result', e);
-                showSigninError('Google sign-in did not complete. Please try again.');
-            });
+            // Google sign-in uses signInWithPopup (opened from the button
+            // tap), so there is no redirect return to handle here. The
+            // public vendors/jobs sync below does not wait on sign-in.
             // Drive the sign-in overlay and the logs listener from auth state:
             // a Google-signed-in user hides the overlay and starts the Cloud
             // sync; no user (or a stale anonymous one) shows the overlay so
