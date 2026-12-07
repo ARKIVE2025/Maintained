@@ -1407,6 +1407,28 @@ async function loadLogs() {
 }
 
 /* ===== Items Needed (header section) ===== */
+/* Items write wrapper (mirrors dbPut/dbDelete for logs): writes the phone
+ * cache, then syncs the item to the Cloud when Cloud save is on. The Cloud
+ * write is fire-and-forget; a failed write is retried by
+ * flushUnsyncedItems. Remote changes come back through applyItem. */
+async function putItem(it) {
+    it.updatedAt = new Date().toISOString();
+    const i = items.findIndex(x => x.id === it.id);
+    if (i < 0) items.push(it);
+    else items[i] = it;
+    try { await sPut(ITEMS, it); } catch (e) {}
+    if (cloudSaveEnabled()) {
+        try { syncItem(it).catch(noteSyncError); } catch (e) { noteSyncError(e); }
+    }
+    return it.id;
+}
+async function delItem(id) {
+    const i = items.findIndex(x => x.id === id);
+    if (i >= 0) items.splice(i, 1);
+    try { await sDel(ITEMS, id); } catch (e) {}
+    try { dropItem(id); } catch (e) {}
+}
+
 async function loadItems() {
     try { items = await sAll(ITEMS); } catch (e) { items = []; }
 }
@@ -1440,7 +1462,7 @@ async function addNeededItem() {
     const $t = document.getElementById('i-text'), $a = document.getElementById('i-apt');
     const text = $t.value.trim();
     if (!text) return;
-    await sPut(ITEMS, { id: uid(), text, apt: $a.value.trim(), checked: false, createdAt: new Date().toISOString() });
+    await putItem({ id: uid(), text, apt: $a.value.trim(), checked: false, createdAt: new Date().toISOString() });
     $t.value = ''; $a.value = '';
     await loadItems(); renderItems(); vibrate(5); $t.focus();
 }
@@ -1452,7 +1474,7 @@ document.getElementById('items-wrap').addEventListener('change', async (e) => {
     const it = items.find(i => i.id === e.target.closest('.item-row').dataset.id);
     if (!it) return;
     it.checked = e.target.checked;
-    await sPut(ITEMS, it); renderItems(); vibrate(5);
+    await putItem(it); renderItems(); vibrate(5);
 });
 async function saveItemEdit() {
     const row = document.querySelector('#items-wrap .item-row[data-id="' + editingItemId + '"]');
@@ -1462,7 +1484,7 @@ async function saveItemEdit() {
     if (!text) { toast('Item name required', 'error'); return; }
     it.text = text;
     it.apt = row.querySelector('.ei-apt').value.trim();
-    await sPut(ITEMS, it);
+    await putItem(it);
     editingItemId = null;
     await loadItems(); renderItems(); toast('Updated', 'success'); vibrate(10);
 }
@@ -1475,11 +1497,11 @@ document.getElementById('items-wrap').addEventListener('click', async (e) => {
     if (e.target.closest('.cancel-item')) { editingItemId = null; renderItems(); return; }
     if (e.target.closest('.save-item')) { await saveItemEdit(); return; }
     const x = e.target.closest('.rm-item');
-    if (x) { await sDel(ITEMS, x.dataset.id); await loadItems(); renderItems(); vibrate(8); return; }
+    if (x) { await delItem(x.dataset.id); await loadItems(); renderItems(); vibrate(8); return; }
     if (e.target.classList.contains('item-text')) { e.target.closest('.item-row').querySelector('input').click(); }
 });
 document.getElementById('i-clear').addEventListener('click', async () => {
-    for (const it of items.filter(i => i.checked)) await sDel(ITEMS, it.id);
+    for (const it of items.filter(i => i.checked)) await delItem(it.id);
     await loadItems(); renderItems(); vibrate(10);
 });
 
@@ -1489,7 +1511,7 @@ async function migrateItems() {
     for (const log of all) {
         if (log.items && log.items.length) {
             for (const it of log.items) {
-                await sPut(ITEMS, { id: it.id, text: it.text, apt: log.apartment, checked: !!it.checked, createdAt: log.createdAt || new Date().toISOString() });
+                await putItem({ id: it.id, text: it.text, apt: log.apartment, checked: !!it.checked, createdAt: log.createdAt || new Date().toISOString() });
             }
             log.items = [];
             await dbPut(log);
@@ -1644,8 +1666,8 @@ document.getElementById('rs-file').addEventListener('change', async (e) => {
         const d = JSON.parse(await f.text());
         if (!Array.isArray(d.logs)) throw new Error('bad file');
         for (const l of d.logs) { if (l && l.id) await dbPut(l); }
-        for (const it of (d.items || [])) { if (it && it.id) await sPut(ITEMS, it); }
-        for (const b of (d.bookings || [])) { if (b && b.id) await sPut(BOOKINGS, b); }
+        for (const it of (d.items || [])) { if (it && it.id) await putItem(it); }
+        for (const b of (d.bookings || [])) { if (b && b.id) await putBooking(b); }
         await migrateItems();
         await loadLogs(); await loadItems(); await loadBookings();
         if (currentTab === 'items') renderItems(); else if (currentTab === 'bookings') renderBookings(); else if (currentTab === 'settings') renderSettings(); else { renderFilters(); renderList(); }
@@ -1660,6 +1682,27 @@ const TRADES = { hvac: { label: 'HVAC', icon: 'fa-snowflake', color: '#38BDF8' }
 const BSTATUS = { needs: ['Needs booking', '#FB923C'], booked: ['Booked', '#22C55E'], done: ['Done', '#94A3B8'] };
 function tradeInfo(t) { return TRADES[t] || { label: 'Other', icon: 'fa-screwdriver-wrench', color: '#A78BFA' }; }
 function bookAdapter(b) { return { id: b.id, apartment: b.apt, task: b.issue + (b.bookedWith ? '\nBooked: ' + b.bookedWith : ''), status: b.status === 'done' ? 'completed' : 'active', type: 'booking', trade: b.trade, dueAt: b.schedAt }; }
+/* Bookings write wrapper (mirrors dbPut/dbDelete for logs): writes the
+ * phone cache, then syncs the booking to the Cloud when Cloud save is on.
+ * The Cloud write is fire-and-forget; a failed write is retried by
+ * flushUnsyncedBookings. Remote changes come back through applyBooking. */
+async function putBooking(b) {
+    b.updatedAt = new Date().toISOString();
+    const i = bookings.findIndex(x => x.id === b.id);
+    if (i < 0) bookings.push(b);
+    else bookings[i] = b;
+    try { await sPut(BOOKINGS, b); } catch (e) {}
+    if (cloudSaveEnabled()) {
+        try { syncBooking(b).catch(noteSyncError); } catch (e) { noteSyncError(e); }
+    }
+    return b.id;
+}
+async function delBooking(id) {
+    const i = bookings.findIndex(x => x.id === id);
+    if (i >= 0) bookings.splice(i, 1);
+    try { await sDel(BOOKINGS, id); } catch (e) {}
+    try { dropBooking(id); } catch (e) {}
+}
 async function loadBookings() { try { bookings = await sAll(BOOKINGS); } catch (e) { bookings = []; } }
 
 function renderBookings() {
@@ -1705,16 +1748,16 @@ document.getElementById('book-status-filters').addEventListener('click', (e) => 
 document.getElementById('book-list').addEventListener('click', async (e) => {
     const card = e.target.closest('.log-card'); if (!card) return;
     const b = bookings.find(x => x.id === card.dataset.id); if (!b) return;
-    if (e.target.closest('.bk-pin')) { b.pinned = !b.pinned; await sPut(BOOKINGS, b); renderBookings(); vibrate(10); return; }
+    if (e.target.closest('.bk-pin')) { b.pinned = !b.pinned; await putBooking(b); renderBookings(); vibrate(10); return; }
     if (e.target.closest('.bk-edit')) { openBookSheet(b); return; }
     if (e.target.closest('.bk-del')) {
-        if (confirm('Delete booking for Apt ' + b.apt + '?')) { await sDel(BOOKINGS, b.id); await loadBookings(); renderBookings(); toast('Booking deleted', 'success'); }
+        if (confirm('Delete booking for Apt ' + b.apt + '?')) { await delBooking(b.id); await loadBookings(); renderBookings(); toast('Booking deleted', 'success'); }
         return;
     }
     if (e.target.closest('.bk-cycle')) {
         b.status = b.status === 'needs' ? 'booked' : b.status === 'booked' ? 'done' : 'needs';
         b.updatedAt = new Date().toISOString();
-        await sPut(BOOKINGS, b); renderBookings(); vibrate(10);
+        await putBooking(b); renderBookings(); vibrate(10);
     }
 });
 
@@ -1752,7 +1795,7 @@ document.getElementById('bk-save').addEventListener('click', async () => {
         pinned: old ? !!old.pinned : false,
         createdAt: old ? old.createdAt : now, updatedAt: now
     });
-    await sPut(BOOKINGS, rec);
+    await putBooking(rec);
     await loadBookings();
     document.getElementById('book-modal').classList.add('hidden');
     if (currentTab === 'bookings') renderBookings(); else if (currentTab === 'calendar') renderCalendar();
@@ -2074,6 +2117,10 @@ function setCloudSave(on) {
         attachLogsListener();
         flushUnsyncedLogs();
         migratePhoneLogsToCloud();
+        flushUnsyncedItems();
+        migratePhoneItemsToCloud();
+        flushUnsyncedBookings();
+        migratePhoneBookingsToCloud();
     } else {
         detachLogsListener();
     }
@@ -2083,6 +2130,12 @@ function detachLogsListener() {
     try { if (logsUnsub) logsUnsub(); } catch (e) {}
     logsUnsub = null;
     fbLogsReady = false;
+    try { if (itemsUnsub) itemsUnsub(); } catch (e) {}
+    itemsUnsub = null;
+    fbItemsReady = false;
+    try { if (bookingsUnsub) bookingsUnsub(); } catch (e) {}
+    bookingsUnsub = null;
+    fbBookingsReady = false;
 }
 /* ===== Google sign-in ===== */
 /* Sign-in is Google-only, with the method chosen by context. Popup is
@@ -2219,6 +2272,8 @@ function attachLogsListener() {
     }), (err) => { console.warn('logs sync', err); noteSyncError(err); });
     flushUnsyncedLogs();
     migratePhoneLogsToCloud();
+    attachItemsListener();
+    attachBookingsListener();
 }
 function fbInit() {
     if (fbPromise) return fbPromise;
@@ -2403,6 +2458,255 @@ async function applyLog(d) {
     scheduleRender();
     checkDue();
 }
+/* ===== Items & Bookings sync (Firebase) — mirrors the logs sync above =====
+ * Items Needed and Bookings now sync to Firestore the same way logs do:
+ * the Cloud is the source of truth, the phone keeps a copy in IndexedDB.
+ * - putItem/putBooking and delItem/delBooking write the phone cache and
+ *   the Cloud (via syncItem/syncBooking and dropItem/dropBooking).
+ * - The Firestore listeners (attachItemsListener / attachBookingsListener)
+ *   drive the in-memory lists, adding records that exist in the Cloud but
+ *   not on the phone.
+ * - migratePhoneItemsToCloud / migratePhoneBookingsToCloud are one-time
+ *   moves of any records that only exist on the phone up to the Cloud.
+ *   Idempotent: the syncs use set-with-merge, so re-running is harmless.
+ *   The local copy is kept as the cache; nothing is deleted.
+ * - Conflict handling mirrors logs: the remote updatedAt wins when newer.
+ * Photos stay on the device and are not part of this sync. */
+let fbItemsReady = false, itemsUnsub = null;
+let fbBookingsReady = false, bookingsUnsub = null;
+function itemSig(it) {
+    return JSON.stringify([it.text || '', it.apt || '', !!it.checked]);
+}
+function syncItemData(it) {
+    return {
+        id: it.id, text: it.text || '', apt: it.apt || '', checked: !!it.checked,
+        createdAt: it.createdAt || new Date().toISOString(),
+        updatedAt: it.updatedAt || it.createdAt || new Date().toISOString()
+    };
+}
+async function syncItem(it) {
+    if (!fdb) return;
+    if (!cloudSaveEnabled()) return;
+    if (!firebase.auth().currentUser) return;
+    const sig = itemSig(it);
+    if (it.itemSig === sig && it.itemSynced) return;
+    await fdb.collection('items').doc(it.id).set(syncItemData(it), { merge: true });
+    Object.assign(it, { itemSig: sig, itemSynced: true });
+    const cur = items.find(x => x.id === it.id);
+    if (cur && cur !== it) Object.assign(cur, { itemSig: sig, itemSynced: true });
+    // Persist the synced flag to the local cache (no Cloud write).
+    try { await sPut(ITEMS, it); } catch (e) {}
+    const cur2 = items.find(x => x.id === it.id);
+    if (cur2 && cur2 !== it) { Object.assign(cur2, { itemSig: sig, itemSynced: true }); try { await sPut(ITEMS, cur2); } catch (e) {} }
+}
+function dropItem(id) {
+    if (!fdb) return;
+    fdb.collection('items').doc(id).delete().catch(() => {});
+}
+function itemFromCloud(d) {
+    return {
+        id: d.id, text: d.text || '', apt: d.apt || '', checked: !!d.checked,
+        createdAt: d.createdAt || new Date().toISOString(),
+        updatedAt: d.updatedAt || d.createdAt || new Date().toISOString()
+    };
+}
+async function applyItem(d) {
+    let it = items.find(i => i.id === d.id);
+    if (!it) {
+        // New in the Cloud (migrated, or created elsewhere) — add it.
+        it = itemFromCloud(d);
+        it.itemSynced = true;
+        it.itemSig = itemSig(it);
+        items.push(it);
+        try { await sPut(ITEMS, it); } catch (e) {}
+        if (currentTab === 'items') renderItems();
+        return;
+    }
+    const remoteUpdated = d.updatedAt || '';
+    if (remoteUpdated && it.updatedAt && remoteUpdated <= it.updatedAt) return;
+    const fresh = itemFromCloud(d);
+    let ch = false;
+    ['text', 'apt', 'checked'].forEach(k => {
+        if (JSON.stringify(it[k]) !== JSON.stringify(fresh[k])) { it[k] = fresh[k]; ch = true; }
+    });
+    if (remoteUpdated) it.updatedAt = remoteUpdated;
+    if (!ch) return;
+    it.itemSig = itemSig(it);
+    it.itemSynced = true;
+    try { await sPut(ITEMS, it); } catch (e) {}
+    if (currentTab === 'items') renderItems();
+}
+function attachItemsListener() {
+    if (!fdb || fbItemsReady || !firebase.auth().currentUser) return;
+    if (firebase.auth().currentUser.isAnonymous) return;
+    if (!cloudSaveEnabled()) return;
+    fbItemsReady = true;
+    itemsUnsub = fdb.collection('items').onSnapshot(snap => snap.docChanges().forEach(ch => {
+        if (ch.type === 'removed') {
+            // Already gone in the Cloud — drop it locally only (no Cloud delete).
+            const i = items.findIndex(x => x.id === ch.doc.id);
+            if (i >= 0) items.splice(i, 1);
+            try { sDel(ITEMS, ch.doc.id); } catch (e) {}
+            if (currentTab === 'items') renderItems();
+            return;
+        }
+        applyItem(ch.doc.data());
+    }), (err) => { console.warn('items sync', err); noteSyncError(err); });
+    flushUnsyncedItems();
+    migratePhoneItemsToCloud();
+}
+function flushUnsyncedItems() {
+    if (!fdb || !firebase.auth().currentUser) return;
+    if (!cloudSaveEnabled()) return;
+    items.forEach(it => { try { syncItem(it).catch(noteSyncError); } catch (e) { noteSyncError(e); } });
+}
+/* One-time move of phone-only items up to the Cloud. Runs after auth, and
+ * retries (via the 30s interval / visibility change) until it succeeds.
+ * Idempotent: syncItem uses set-with-merge, so re-running it is harmless.
+ * The local copy is kept as the cache; nothing is deleted. */
+let _migratingItems = false;
+async function migratePhoneItemsToCloud() {
+    if (!fdb || !firebase.auth().currentUser) return;
+    if (!cloudSaveEnabled()) return;
+    try { if (localStorage.getItem('ml-items-migrated-v1')) return; } catch (e) { return; }
+    if (_migratingItems) return;
+    _migratingItems = true;
+    try {
+        const phoneItems = await sAll(ITEMS);
+        if (!phoneItems || phoneItems.length === 0) {
+            try { localStorage.setItem('ml-items-migrated-v1', '1'); } catch (e) {}
+            return;
+        }
+        for (const it of phoneItems) { await syncItem(it); }
+        try { localStorage.setItem('ml-items-migrated-v1', '1'); } catch (e) {}
+        toast(`${phoneItems.length} item${phoneItems.length > 1 ? 's' : ''} moved to the Cloud`, 'success');
+        try { if (typeof renderSettings === 'function') renderSettings(); } catch (e) {}
+    } catch (e) {
+        noteSyncError(e);
+    } finally {
+        _migratingItems = false;
+    }
+}
+function bookingSig(b) {
+    return JSON.stringify([b.apt || '', b.trade || '', b.issue || '', b.bookedWith || '', b.status || 'needs', b.schedAt || '', !!b.pinned]);
+}
+function syncBookingData(b) {
+    return {
+        id: b.id, apt: b.apt || '', trade: b.trade || '', issue: b.issue || '',
+        bookedWith: b.bookedWith || '', status: b.status || 'needs',
+        schedAt: b.schedAt || null, pinned: !!b.pinned,
+        createdAt: b.createdAt || new Date().toISOString(),
+        updatedAt: b.updatedAt || b.createdAt || new Date().toISOString()
+    };
+}
+async function syncBooking(b) {
+    if (!fdb) return;
+    if (!cloudSaveEnabled()) return;
+    if (!firebase.auth().currentUser) return;
+    const sig = bookingSig(b);
+    if (b.bookingSig === sig && b.bookingSynced) return;
+    await fdb.collection('bookings').doc(b.id).set(syncBookingData(b), { merge: true });
+    Object.assign(b, { bookingSig: sig, bookingSynced: true });
+    const cur = bookings.find(x => x.id === b.id);
+    if (cur && cur !== b) Object.assign(cur, { bookingSig: sig, bookingSynced: true });
+    // Persist the synced flag to the local cache (no Cloud write).
+    try { await sPut(BOOKINGS, b); } catch (e) {}
+    const cur2 = bookings.find(x => x.id === b.id);
+    if (cur2 && cur2 !== b) { Object.assign(cur2, { bookingSig: sig, bookingSynced: true }); try { await sPut(BOOKINGS, cur2); } catch (e) {} }
+}
+function dropBooking(id) {
+    if (!fdb) return;
+    fdb.collection('bookings').doc(id).delete().catch(() => {});
+}
+function bookingFromCloud(d) {
+    return {
+        id: d.id, apt: d.apt || '', trade: d.trade || '', issue: d.issue || '',
+        bookedWith: d.bookedWith || '', status: d.status || 'needs',
+        schedAt: d.schedAt || null, pinned: !!d.pinned,
+        createdAt: d.createdAt || new Date().toISOString(),
+        updatedAt: d.updatedAt || d.createdAt || new Date().toISOString()
+    };
+}
+async function applyBooking(d) {
+    let b = bookings.find(x => x.id === d.id);
+    if (!b) {
+        // New in the Cloud (migrated, or created elsewhere) — add it.
+        b = bookingFromCloud(d);
+        b.bookingSynced = true;
+        b.bookingSig = bookingSig(b);
+        bookings.push(b);
+        try { await sPut(BOOKINGS, b); } catch (e) {}
+        if (currentTab === 'bookings') renderBookings();
+        else if (currentTab === 'calendar') renderCalendar();
+        return;
+    }
+    const remoteUpdated = d.updatedAt || '';
+    if (remoteUpdated && b.updatedAt && remoteUpdated <= b.updatedAt) return;
+    const fresh = bookingFromCloud(d);
+    let ch = false;
+    ['apt', 'trade', 'issue', 'bookedWith', 'status', 'schedAt', 'pinned'].forEach(k => {
+        if (JSON.stringify(b[k]) !== JSON.stringify(fresh[k])) { b[k] = fresh[k]; ch = true; }
+    });
+    if (remoteUpdated) b.updatedAt = remoteUpdated;
+    if (!ch) return;
+    b.bookingSig = bookingSig(b);
+    b.bookingSynced = true;
+    try { await sPut(BOOKINGS, b); } catch (e) {}
+    if (currentTab === 'bookings') renderBookings();
+    else if (currentTab === 'calendar') renderCalendar();
+}
+function attachBookingsListener() {
+    if (!fdb || fbBookingsReady || !firebase.auth().currentUser) return;
+    if (firebase.auth().currentUser.isAnonymous) return;
+    if (!cloudSaveEnabled()) return;
+    fbBookingsReady = true;
+    bookingsUnsub = fdb.collection('bookings').onSnapshot(snap => snap.docChanges().forEach(ch => {
+        if (ch.type === 'removed') {
+            // Already gone in the Cloud — drop it locally only (no Cloud delete).
+            const i = bookings.findIndex(x => x.id === ch.doc.id);
+            if (i >= 0) bookings.splice(i, 1);
+            try { sDel(BOOKINGS, ch.doc.id); } catch (e) {}
+            if (currentTab === 'bookings') renderBookings();
+            else if (currentTab === 'calendar') renderCalendar();
+            return;
+        }
+        applyBooking(ch.doc.data());
+    }), (err) => { console.warn('bookings sync', err); noteSyncError(err); });
+    flushUnsyncedBookings();
+    migratePhoneBookingsToCloud();
+}
+function flushUnsyncedBookings() {
+    if (!fdb || !firebase.auth().currentUser) return;
+    if (!cloudSaveEnabled()) return;
+    bookings.forEach(b => { try { syncBooking(b).catch(noteSyncError); } catch (e) { noteSyncError(e); } });
+}
+/* One-time move of phone-only bookings up to the Cloud. Runs after auth,
+ * and retries (via the 30s interval / visibility change) until it succeeds.
+ * Idempotent: syncBooking uses set-with-merge, so re-running is harmless.
+ * The local copy is kept as the cache; nothing is deleted. */
+let _migratingBookings = false;
+async function migratePhoneBookingsToCloud() {
+    if (!fdb || !firebase.auth().currentUser) return;
+    if (!cloudSaveEnabled()) return;
+    try { if (localStorage.getItem('ml-bookings-migrated-v1')) return; } catch (e) { return; }
+    if (_migratingBookings) return;
+    _migratingBookings = true;
+    try {
+        const phoneBookings = await sAll(BOOKINGS);
+        if (!phoneBookings || phoneBookings.length === 0) {
+            try { localStorage.setItem('ml-bookings-migrated-v1', '1'); } catch (e) {}
+            return;
+        }
+        for (const b of phoneBookings) { await syncBooking(b); }
+        try { localStorage.setItem('ml-bookings-migrated-v1', '1'); } catch (e) {}
+        toast(`${phoneBookings.length} booking${phoneBookings.length > 1 ? 's' : ''} moved to the Cloud`, 'success');
+        try { if (typeof renderSettings === 'function') renderSettings(); } catch (e) {}
+    } catch (e) {
+        noteSyncError(e);
+    } finally {
+        _migratingBookings = false;
+    }
+}
 function dropJob(id) {
     if (!fdb) return;
     const l = logs.find(x => x.id === id);
@@ -2447,7 +2751,7 @@ async function init() {
     updateBellIndicator();
     await setupSW();
     checkDue();
-    setInterval(() => { checkDue(); updateBellIndicator(); ensureSignedIn(); flushUnsyncedLogs(); migratePhoneLogsToCloud(); }, 30000);
+    setInterval(() => { checkDue(); updateBellIndicator(); ensureSignedIn(); flushUnsyncedLogs(); migratePhoneLogsToCloud(); flushUnsyncedItems(); migratePhoneItemsToCloud(); flushUnsyncedBookings(); migratePhoneBookingsToCloud(); }, 30000);
     document.addEventListener('visibilitychange', () => {
         if (!document.hidden) {
             Promise.all([loadLogs(), loadItems()]).then(() => {
@@ -2456,6 +2760,10 @@ async function init() {
                 ensureSignedIn();
                 flushUnsyncedLogs();
                 migratePhoneLogsToCloud();
+                flushUnsyncedItems();
+                migratePhoneItemsToCloud();
+                flushUnsyncedBookings();
+                migratePhoneBookingsToCloud();
             });
         }
     });

@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Vendors and vendor jobs are public (vendor.html reads them without
+    // sign-in), as published 2026-11-29.
+    match /vendors/{doc} {
+      allow read, write: if true;
+    }
+    match /jobs/{doc} {
+      allow read, write: if true;
+    }
+    // Logs, Items Needed and Bookings are the owner's data: a signed-in
+    // Google user only. Items and Bookings were added Dec 2026 when they
+    // started syncing to the Cloud (same rule as logs).
+    match /logs/{doc} {
+      allow read, write: if request.auth != null;
+    }
+    match /items/{doc} {
+      allow read, write: if request.auth != null;
+    }
+    match /bookings/{doc} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}
