@@ -155,6 +155,17 @@
         .del-all-btn:active { transform: scale(0.96); }
         .del-all-btn.hidden { display: none; }
 
+        .share-btn {
+            margin-left: auto; font-size: 11px; font-weight: 600;
+            padding: 5px 10px; border-radius: 6px;
+            background: var(--accent-dim); color: var(--accent);
+            border: 1px solid rgba(245,158,11,0.25);
+            transition: all 0.2s; display: inline-flex; align-items: center; gap: 5px;
+            white-space: nowrap;
+        }
+        .share-btn:active { transform: scale(0.96); }
+        .share-btn.hidden { display: none; }
+
         /* ===== NEW: Notification bell ===== */
         .bell-btn {
             position: relative; width: 32px; height: 32px;
@@ -368,8 +379,9 @@
         <input id="i-apt" type="text" placeholder="Apt" style="max-width: 90px;">
         <button type="button" id="i-add" class="px-4 rounded-xl font-bold flex items-center justify-center flex-shrink-0" style="background: var(--accent-dim); color: var(--accent); border: 1px solid rgba(245,158,11,0.25);"><i class="fa-solid fa-plus"></i></button>
     </div>
-    <div class="flex items-center mb-2 text-xs font-mono" style="color: var(--muted);">
+    <div class="flex items-center gap-2 mb-2 text-xs font-mono" style="color: var(--muted);">
         <span id="i-count"></span>
+        <button id="i-share" class="share-btn hidden"><i class="fa-solid fa-share-nodes"></i> Share</button>
         <button id="i-clear" class="del-all-btn hidden"><i class="fa-solid fa-broom"></i> Clear checked</button>
     </div>
     <div id="items-wrap" class="flex flex-col gap-2"></div>
@@ -1442,6 +1454,7 @@ function renderItems() {
     const done = items.filter(i => i.checked).length;
     document.getElementById('i-count').textContent = items.length ? `${done}/${items.length} got` : '';
     document.getElementById('i-clear').classList.toggle('hidden', done === 0);
+    document.getElementById('i-share').classList.toggle('hidden', items.filter(i => !i.checked).length === 0);
     $wrap.innerHTML = sorted.map(it => it.id === editingItemId ? `
         <div class="item-row" data-id="${it.id}">
             <input type="text" class="ei-text" value="${escAttr(it.text)}" placeholder="Item">
@@ -1504,6 +1517,44 @@ document.getElementById('i-clear').addEventListener('click', async () => {
     for (const it of items.filter(i => i.checked)) await delItem(it.id);
     await loadItems(); renderItems(); vibrate(10);
 });
+
+/* Share Items Needed as plain text (grouped by apartment) */
+function buildItemsShareText() {
+    const needed = items.filter(i => !i.checked);
+    const dateStr = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+    if (!needed.length) return `Items Needed — ${dateStr}\n\nNothing needed.`;
+    const groups = new Map();
+    for (const it of needed) {
+        const key = (it.apt || '').trim();
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push((it.text || '').trim());
+    }
+    const lines = [`Items Needed — ${dateStr}`, ''];
+    const withApt = [...groups.keys()].filter(k => k).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    for (const apt of withApt) {
+        lines.push(`Apt ${apt}:`);
+        for (const t of groups.get(apt)) lines.push(`• ${t}`);
+        lines.push('');
+    }
+    const noApt = groups.get('') || [];
+    if (noApt.length) {
+        lines.push('No apartment:');
+        for (const t of noApt) lines.push(`• ${t}`);
+        lines.push('');
+    }
+    return lines.join('\n').trim();
+}
+async function shareItems() {
+    vibrate(5);
+    const text = buildItemsShareText();
+    if (navigator.share) {
+        try { await navigator.share({ title: 'Items Needed', text }); }
+        catch (e) { if (e && e.name !== 'AbortError') toast('Could not share', 'error'); }
+    } else {
+        toast('Sharing not supported on this device', 'error');
+    }
+}
+document.getElementById('i-share').addEventListener('click', shareItems);
 
 /* One-time move: items that were stored inside logs -> Items Needed */
 async function migrateItems() {

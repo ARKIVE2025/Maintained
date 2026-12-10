@@ -1,5 +1,5 @@
 /* MaintainLog service worker: offline cache + due-date notifications */
-const CACHE = 'maintainlog-v7';
+const CACHE = 'maintainlog-v8';
 const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 const DB_NAME = 'MaintainLogDB';
 // [stage, offset ms from due time]
