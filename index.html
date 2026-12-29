@@ -245,6 +245,11 @@
             font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px;
             background: var(--accent-dim); color: var(--accent); border: 1px dashed rgba(245,158,11,0.45);
         }
+        .move-btn {
+            margin-top: 10px; width: 100%; min-height: 44px; padding: 10px; border-radius: 8px;
+            font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px;
+            background: var(--elevated); color: var(--fg); border: 1.5px solid var(--border);
+        }
         .item-row input[type="text"] { padding: 8px 10px !important; font-size: 14px !important; }
         .item-row .edit-item, .item-row .save-item, .item-row .cancel-item {
             width: 26px; height: 26px; border-radius: 6px; background: transparent;
@@ -1028,6 +1033,7 @@ function renderCard(log, idx) {
     }
     const dupN = log.status !== 'completed' ? (dupMap[aptKey(log)] || 0) : 0;
     const dupHtml = dupN >= 2 ? `<button type="button" class="merge-btn"><i class="fa-solid fa-code-merge"></i> Merge duplicates (${dupN})</button>` : '';
+    const moveHtml = `<button type="button" class="move-btn"><i class="fa-solid fa-arrow-right-arrow-left"></i> ${log.type === 'makeready' ? 'Move to Logs' : 'Move to Make Ready'}</button>`;
     // NEW: Due date badge
     const dueHtml = log.dueAt ? `
         <div class="mt-2"><span class="due-badge ${dueState(log.dueAt)}"><i class="fa-solid ${dueState(log.dueAt) === 'overdue' ? 'fa-circle-exclamation' : 'fa-clock'} text-[8px]"></i> ${fmtDue(log.dueAt)}</span></div>
@@ -1057,6 +1063,7 @@ function renderCard(log, idx) {
         </div>
         ${dueHtml}
         ${dupHtml}
+        ${moveHtml}
         ${(log.images || []).length > 0 ? `
         <div class="flex gap-2 mt-3 overflow-x-auto pb-1">
             ${log.images.map(img => `
@@ -1111,6 +1118,37 @@ function bindCardEvents() {
             e.stopPropagation();
             const log = logs.find(l => l.id === btn.closest('.log-card').dataset.id);
             if (log) openMerge(log);
+        });
+    });
+    // Move between Logs and Make Ready (same record, type flip only)
+    $list.querySelectorAll('.move-btn').forEach(btn => {
+        btn.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            const log = logs.find(l => l.id === btn.closest('.log-card').dataset.id);
+            if (!log) return;
+            const toMR = log.type !== 'makeready';
+            const dest = toMR ? 'Make Ready' : 'Logs';
+            let msg = `Move Apt ${log.apartment} to ${dest}?\n\nSame record — task, due date, status and photos stay.`;
+            if (!toMR && (log.vendor || log.jobSent)) msg += '\n\nThis was sent to a vendor. Moving to Logs removes the vendor job.';
+            if (toMR) msg += '\n\nIt will not be sent to a vendor automatically.';
+            if (!confirm(msg)) return;
+            btn.disabled = true;
+            try {
+                if (!toMR && (log.vendor || log.jobSent)) {
+                    if (typeof fdb !== 'undefined' && fdb) { try { await fdb.collection('jobs').doc(log.id).delete(); } catch (err) {} }
+                    log.vendor = null;
+                    ['jobSent', 'jobSig', 'jobCore', 'jobVendor', 'vendorStatus', 'viewedAt', 'ackedAt'].forEach(k => { delete log[k]; });
+                }
+                log.type = toMR ? 'makeready' : 'log';
+                log.updatedAt = new Date().toISOString();
+                await dbPut(log);
+                renderList();
+                toast(`Moved to ${dest}`, 'success');
+                vibrate(15);
+            } catch (err) {
+                btn.disabled = false;
+                toast('Could not move — try again', 'error');
+            }
         });
     });
     // Cycle status
@@ -1284,7 +1322,7 @@ $form.addEventListener('submit', async (e) => {
     const apt = document.getElementById('f-apt').value.trim();
     const task = document.getElementById('f-task').value.trim();
     const type = document.getElementById('f-type').value || 'log';
-    const who = type === 'makeready' ? '' : document.getElementById('f-who').value.trim();
+    const who = type === 'makeready' ? ((logs.find(l => l.id === id) || {}).requestedBy || '') : document.getElementById('f-who').value.trim();
     const status = document.getElementById('f-status').value;
     const now = new Date().toISOString();
 
@@ -1312,15 +1350,15 @@ $form.addEventListener('submit', async (e) => {
         status,
         dueAt,
         pinned: existing ? !!existing.pinned : false,
-        checks: type === 'makeready' ? { paint: document.getElementById('f-paint').checked, clean: document.getElementById('f-clean').checked, appliance: document.getElementById('f-appliance').checked } : undefined,
+        checks: type === 'makeready' ? { paint: document.getElementById('f-paint').checked, clean: document.getElementById('f-clean').checked, appliance: document.getElementById('f-appliance').checked } : (existing ? existing.checks : undefined),
         notified: existing ? (existing.notified || []) : [],
         createdAt: existing ? existing.createdAt : now,
         updatedAt: now,
         images,
-        moveIn: mr ? (document.getElementById('f-movein').value || null) : null,
-        urgent: mr && document.getElementById('f-urgent').checked,
-        needsPaint: mr && document.getElementById('f-needpaint').checked,
-        needsClean: mr && document.getElementById('f-needclean').checked,
+        moveIn: mr ? (document.getElementById('f-movein').value || null) : (existing ? (existing.moveIn || null) : null),
+        urgent: mr ? document.getElementById('f-urgent').checked : !!(existing && existing.urgent),
+        needsPaint: mr ? document.getElementById('f-needpaint').checked : !!(existing && existing.needsPaint),
+        needsClean: mr ? document.getElementById('f-needclean').checked : !!(existing && existing.needsClean),
         vendor: mr ? (document.getElementById('f-vendor').value || null) : null
     });
 
